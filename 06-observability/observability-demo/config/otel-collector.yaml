@@ -1,0 +1,58 @@
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+processors:
+  batch: {}
+
+connectors:
+  # RED metrics (rate, errors, duration) computed from spans, with exemplars
+  # = every metric point keeps a pointer (trace_id) back to a real request.
+  spanmetrics:
+    histogram:
+      explicit:
+        buckets: [25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 3s, 5s]
+    exemplars:
+      enabled: true
+
+  # Service graph: request/failure/latency metrics per edge (client -> server),
+  # which Grafana draws as a dependency map. Calls to things that are not
+  # instrumented (the FX provider, the database) become "virtual nodes", named
+  # from the client span's peer.service / db.system attribute.
+  servicegraph:
+    latency_histogram_buckets: [25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 3s, 5s]
+    virtual_node_peer_attributes: [peer.service, db.system]
+    store:
+      ttl: 5s
+      max_items: 1000
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls: { insecure: true }
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    enable_open_metrics: true   # required to expose exemplars
+
+service:
+  # Watch the watcher: the collector's own metrics (spans received, sent,
+  # failed, queue size) on :8888, scraped by Prometheus like any other target.
+  telemetry:
+    metrics:
+      address: 0.0.0.0:8888
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/tempo, spanmetrics, servicegraph]
+    metrics:
+      receivers: [spanmetrics, servicegraph]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/loki]

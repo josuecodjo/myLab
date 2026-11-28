@@ -1,0 +1,58 @@
+# Note: "$$" escapes "$" in Grafana provisioning files.
+apiVersion: 1
+datasources:
+  # Metrics -> Traces (click an exemplar dot, land on the trace)
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: tempo
+
+  # Traces -> Logs (from any span, open the logs of that exact request)
+  - name: Tempo
+    type: tempo
+    uid: tempo
+    url: http://tempo:3200
+    jsonData:
+      # Service map (Explore -> Tempo -> Service Graph, and on every trace)
+      serviceMap:
+        datasourceUid: prometheus
+      nodeGraph:
+        enabled: true
+      # Traces -> Metrics (from any span, jump to that service's RED metrics)
+      tracesToMetrics:
+        datasourceUid: prometheus
+        spanStartTimeShift: "-10m"
+        spanEndTimeShift: "10m"
+        tags:
+          - key: service.name
+            value: service_name
+        queries:
+          - name: Request rate
+            query: 'sum by (span_name, status_code) (rate(traces_span_metrics_calls_total{$$__tags}[1m]))'
+          - name: p95 latency (ms)
+            query: 'histogram_quantile(0.95, sum by (le, span_name) (rate(traces_span_metrics_duration_milliseconds_bucket{$$__tags}[1m])))'
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-2m"
+        spanEndTimeShift: "2m"
+        customQuery: true
+        query: '{service_name=~"frontend|payment"} | trace_id="$${__trace.traceId}"'
+
+  # Logs -> Traces (from any log line, open its trace)
+  - name: Loki
+    type: loki
+    uid: loki
+    url: http://loki:3100
+    jsonData:
+      derivedFields:
+        - name: TraceID
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: tempo
+          url: "$${__value.raw}"
+          urlDisplayLabel: View trace
