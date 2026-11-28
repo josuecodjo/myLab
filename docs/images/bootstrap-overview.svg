@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 770" width="1240" height="770" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>myLab bootstrap: Ansible configures the host, Argo CD deploys the platform from argocd-apps</title>
+  <defs>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker>
+    <style>
+      .t  { fill:#0f172a; font-size:13px; font-weight:600 }
+      .s  { fill:#475569; font-size:11px }
+      .h  { fill:#0f172a; font-size:15px; font-weight:700 }
+      .m  { fill:#0f172a; font-size:11px; font-family:SFMono-Regular, Menlo, Consolas, monospace }
+      .off{ fill:#94a3b8; font-size:11px }
+      .sec{ font-size:13px; font-weight:700 }
+      .blue { fill:#eff6ff; stroke:#2563eb; stroke-width:1.5 }
+      .green{ fill:#ecfdf5; stroke:#059669; stroke-width:1.5 }
+      .file { fill:#ffffff; stroke:#059669; stroke-width:1.2 }
+    </style>
+  </defs>
+
+  <!-- canvas: explicit background so it reads on GitHub light and dark themes -->
+  <rect width="1240" height="770" rx="14" fill="#ffffff"/>
+
+  <text x="30" y="44" fill="#0f172a" font-size="22" font-weight="700">One playbook run, then GitOps</text>
+  <text x="30" y="68" class="s" font-size="13">Ansible prepares the host and installs k3s, cert-manager and Argo CD. From then on Argo CD deploys everything else from the argocd-apps repo.</text>
+
+  <!-- ===== control node ===== -->
+  <rect x="20" y="110" width="210" height="270" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="38" y="138" class="h">Your laptop</text>
+  <text x="38" y="156" class="s">control node · myLab repo</text>
+  <rect x="34" y="170" width="182" height="52" rx="6" fill="#0f172a"/>
+  <text x="46" y="192" fill="#e2e8f0" font-size="11.5" font-family="SFMono-Regular, Menlo, Consolas, monospace">$ ansible-playbook</text>
+  <text x="58" y="210" fill="#e2e8f0" font-size="11.5" font-family="SFMono-Regular, Menlo, Consolas, monospace">playbook.yml</text>
+  <text x="38" y="248" class="s">00-kubeSetup/</text>
+  <text x="38" y="272" class="m">host_vars/stormy.yml</text>
+  <text x="38" y="287" class="s">target IP + SSH user</text>
+  <text x="38" y="311" class="m">vars/k8s.yml</text>
+  <text x="38" y="326" class="s">dns name, acme_mode</text>
+  <text x="38" y="350" class="m">hosts_global</text>
+  <text x="38" y="365" class="s">inventory</text>
+
+  <line x1="230" y1="150" x2="288" y2="150" stroke="#2563eb" stroke-width="2" marker-end="url(#ab)"/>
+  <text x="259" y="141" class="s" text-anchor="middle">SSH</text><text x="259" y="167" class="s" text-anchor="middle">sudo</text>
+
+  <!-- ===== host machine ===== -->
+  <rect x="290" y="90" width="640" height="630" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="310" y="114" class="h">Host machine</text>
+  <text x="414" y="114" class="s">Debian / Ubuntu · e.g. stormy</text>
+
+  <rect x="310" y="128" width="192" height="44" rx="7" class="blue"/>
+  <text x="406" y="155" class="t" text-anchor="middle">OS prerequisites</text>
+  <rect x="514" y="128" width="192" height="44" rx="7" class="blue"/>
+  <text x="610" y="155" class="t" text-anchor="middle">Helm</text>
+  <rect x="718" y="128" width="192" height="44" rx="7" class="blue"/>
+  <text x="814" y="155" class="t" text-anchor="middle">k3s</text>
+
+  <!-- ===== k3s cluster ===== -->
+  <rect x="310" y="186" width="600" height="518" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="896" y="208" class="s" text-anchor="end" font-weight="600">k3s cluster</text>
+
+  <text x="330" y="212" class="sec" fill="#2563eb">① Installed by Ansible</text>
+  <rect x="330" y="224" width="178" height="60" rx="7" class="blue"/>
+  <text x="419" y="250" class="t" text-anchor="middle">Traefik</text>
+  <text x="419" y="268" class="s" text-anchor="middle">ingress, ships with k3s</text>
+  <rect x="520" y="224" width="178" height="60" rx="7" class="blue"/>
+  <text x="609" y="250" class="t" text-anchor="middle">cert-manager</text>
+  <text x="609" y="268" class="s" text-anchor="middle">+ local CA ClusterIssuer</text>
+  <rect x="710" y="224" width="178" height="60" rx="7" class="blue"/>
+  <text x="799" y="250" class="t" text-anchor="middle">Argo CD</text>
+  <text x="799" y="268" class="s" text-anchor="middle">Helm · argocd.&lt;dns&gt;</text>
+
+  <rect x="330" y="298" width="558" height="46" rx="7" fill="#ffffff" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="609" y="317" class="t" text-anchor="middle">Bootstrap manifests: AppProject tools · Secret cluster-hub · ApplicationSet base-apps</text>
+  <text x="609" y="334" class="s" text-anchor="middle">applied once by Ansible, the only imperative step</text>
+
+  <line x1="609" y1="344" x2="609" y2="362" stroke="#059669" stroke-width="2" marker-end="url(#ag)"/>
+
+  <rect x="330" y="364" width="558" height="36" rx="7" class="green"/>
+  <text x="609" y="387" class="t" text-anchor="middle">Root Application base-apps-prod: renders the base-apps Helm chart</text>
+
+  <line x1="800" y1="400" x2="800" y2="438" stroke="#059669" stroke-width="2" marker-end="url(#ag)"/>
+  <text x="330" y="428" class="sec" fill="#059669">② Deployed by Argo CD from argocd-apps</text>
+
+  <!-- platform charts -->
+  <rect x="330" y="440" width="558" height="142" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.2"/>
+  <text x="342" y="460" class="t">Platform charts</text>
+  <text x="452" y="460" class="s">values.charts · on by default</text>
+  <g>
+    <rect x="342" y="472" width="170" height="28" rx="6" class="green"/><text x="427" y="490" class="t" text-anchor="middle" font-size="12">kube-prometheus-stack</text>
+    <rect x="524" y="472" width="170" height="28" rx="6" class="green"/><text x="609" y="490" class="t" text-anchor="middle" font-size="12">argo-rollouts</text>
+    <rect x="706" y="472" width="170" height="28" rx="6" class="green"/><text x="791" y="490" class="t" text-anchor="middle" font-size="12">kro</text>
+    <rect x="342" y="508" width="170" height="28" rx="6" class="green"/><text x="427" y="526" class="t" text-anchor="middle" font-size="12">kargo</text>
+    <rect x="524" y="508" width="170" height="28" rx="6" class="green"/><text x="609" y="526" class="t" text-anchor="middle" font-size="12">vault</text>
+    <rect x="706" y="508" width="170" height="28" rx="6" class="green"/><text x="791" y="526" class="t" text-anchor="middle" font-size="12">vault-secrets-operator</text>
+  </g>
+  <text x="342" y="556" class="off">In the catalog, off by default: external-secrets · kyverno · policy-reporter · falco ·</text>
+  <text x="342" y="571" class="off">keycloak · kube-green · kubernetes-dashboard</text>
+
+  <!-- apps -->
+  <rect x="330" y="594" width="558" height="96" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.2"/>
+  <text x="342" y="614" class="t">Apps</text>
+  <text x="380" y="614" class="s">values.apps → declarative/apps · on by default</text>
+  <g>
+    <rect x="342" y="626" width="124" height="28" rx="6" class="green"/><text x="404" y="644" class="t" text-anchor="middle" font-size="12">php-apache</text>
+    <rect x="478" y="626" width="124" height="28" rx="6" class="green"/><text x="540" y="644" class="t" text-anchor="middle" font-size="12">ghost</text>
+    <rect x="614" y="626" width="124" height="28" rx="6" class="green"/><text x="676" y="644" class="t" text-anchor="middle" font-size="12">vault-demo</text>
+    <rect x="750" y="626" width="126" height="28" rx="6" class="green"/><text x="813" y="644" class="t" text-anchor="middle" font-size="12">monitoring-extras</text>
+  </g>
+  <text x="342" y="676" class="off">Off by default: kyverno-policy</text>
+
+  <!-- ===== argocd-apps repo ===== -->
+  <rect x="970" y="200" width="250" height="500" rx="10" fill="#f8fafc" stroke="#059669" stroke-width="1.5"/>
+  <text x="988" y="228" class="h">argocd-apps</text>
+  <text x="988" y="246" class="s">Git repo · source of truth</text>
+
+  <rect x="986" y="280" width="218" height="56" rx="6" class="file"/>
+  <text x="998" y="302" class="m" font-weight="600">base-apps/</text>
+  <text x="998" y="320" class="s">Helm chart: one app per entry</text>
+
+  <text x="988" y="380" class="s">Each cluster gets values.yaml plus</text>
+  <text x="988" y="396" class="s">its own values-&lt;cluster&gt;.yaml, chosen</text>
+  <text x="988" y="412" class="s">from its registration name.</text>
+
+  <rect x="986" y="460" width="218" height="102" rx="6" class="file"/>
+  <text x="998" y="482" class="m" font-weight="600">values.yaml</text>
+  <text x="998" y="498" class="s">the catalog + on/off defaults</text>
+  <text x="998" y="524" class="m">values-prod.yaml</text>
+  <text x="998" y="538" class="s">this cluster: no overrides</text>
+  <text x="998" y="552" class="m">values-dev.yaml <tspan class="s">· dev cluster</tspan></text>
+
+  <rect x="986" y="600" width="218" height="84" rx="6" class="file"/>
+  <text x="998" y="622" class="m" font-weight="600">declarative/apps/</text>
+  <text x="998" y="640" class="s">plain manifests, one folder per app</text>
+  <text x="998" y="660" class="s">php-apache, ghost, vault-demo,</text>
+  <text x="998" y="674" class="s">monitoring-extras, kyverno-policy</text>
+
+  <!-- repo -> cluster -->
+  <line x1="970" y1="254" x2="892" y2="254" stroke="#059669" stroke-width="2" marker-end="url(#ag)"/>
+  <text x="931" y="246" class="s" text-anchor="middle">watched</text>
+  <line x1="970" y1="511" x2="892" y2="511" stroke="#059669" stroke-width="2" marker-end="url(#ag)"/>
+  <text x="931" y="503" class="s" text-anchor="middle">charts</text>
+  <line x1="970" y1="642" x2="892" y2="642" stroke="#059669" stroke-width="2" marker-end="url(#ag)"/>
+  <text x="931" y="634" class="s" text-anchor="middle">apps</text>
+
+  <!-- legend -->
+  <rect x="30" y="738" width="14" height="14" rx="3" class="blue"/>
+  <text x="52" y="750" class="s" font-size="12">Installed by Ansible: once, from your laptop</text>
+  <rect x="330" y="738" width="14" height="14" rx="3" class="green"/>
+  <text x="352" y="750" class="s" font-size="12">Deployed by Argo CD: continuously, from Git</text>
+  <text x="640" y="750" class="off" font-size="12">grey text = in the catalog but disabled; turn it on in values.yaml or values-&lt;cluster&gt;.yaml</text>
+</svg>

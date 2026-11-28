@@ -36,6 +36,10 @@ Argo CD creates the rest — on this cluster, and on any other you register.
 
 ## 1. What gets built
 
+![Ansible configures the host and installs k3s, cert-manager and Argo CD; Argo CD then deploys the platform charts and apps from the argocd-apps repo](docs/images/bootstrap-overview.svg)
+
+The same flow in detail:
+
 ```
                       ansible-playbook playbook.yml
                                   │
