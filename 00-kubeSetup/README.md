@@ -3,7 +3,7 @@
 ### Add hosts entry
 
 ```sh
-echo "192.168.2.205    awx.home.lab argocd.home.lab kyverno.home.lab grafana.home.lab kargo.home.lab" | sudo tee -a /etc/hosts
+echo "192.168.2.205    awx.prod.lab argocd.prod.lab kyverno.prod.lab grafana.prod.lab kargo.prod.lab" | sudo tee -a /etc/hosts
 ```
 
 ## Getting started
@@ -45,7 +45,7 @@ ansible-playbook -i hosts_global playbook.yml -l stormy -t awxconfig-ee
 
 ### Tips
 - `kubectl expose deployment awx-web --type=NodePort --port=8052 --name=awx-nodeport -n awx`
-- Sometimes, the certificate request is not there anymore for cert-manager. In this case delete the secret related to the certificate secret with `kubectl delete secret awx.home.lab -n awx` and the certificaterquest will appear `kubectl get issuer -n awx  && kubectl get certificate -n awx && kubectl get certificaterequest -n awx`
+- Sometimes, the certificate request is not there anymore for cert-manager. In this case delete the secret related to the certificate secret with `kubectl delete secret awx.prod.lab -n awx` and the certificaterquest will appear `kubectl get issuer -n awx  && kubectl get certificate -n awx && kubectl get certificaterequest -n awx`
 
 ### Install my homelabstarter
 

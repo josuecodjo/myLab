@@ -47,7 +47,7 @@ The same flow in detail:
           ▼                       ▼                       ▼
         k3s                 cert-manager               Argo CD
    (+ Traefik by          (+ ClusterIssuer          (Helm, ingress
-    default)              local-cluster-issuer)      on argocd.home.lab)
+    default)              local-cluster-issuer)      on argocd.prod.lab)
                                                           │
                                        applies 3 manifests│
                                                           ▼
@@ -188,7 +188,7 @@ If you rename the host, rename `host_vars/stormy.yml` to match.
 playbook's `pre_tasks` and override the role defaults:
 
 ```yaml
-global_dns_name: home.lab       # ingress suffix -> argocd.home.lab
+global_dns_name: prod.lab       # ingress suffix -> argocd.prod.lab
 acme_mode: LOCAL                # LOCAL | AWS | Azure (case-sensitive!)
 argocd_hostname: argocd
 # argocd_env is superseded: the base-apps ApplicationSet picks
@@ -212,7 +212,7 @@ ingress host and TLS SAN. Change it once and everything follows.
 ```bash
 # one line per component you enable
 for h in argocd rollouts kargo kyverno grafana keycloak; do
-  echo "<target-ip>  $h.home.lab" | sudo tee -a /etc/hosts
+  echo "<target-ip>  $h.prod.lab" | sudo tee -a /etc/hosts
 done
 ```
 
@@ -226,7 +226,7 @@ done
 | Keycloak | `keycloak.<domain>` | no |
 | Vault | `vault.<domain>` | no — enable deliberately, see step 11 |
 
-A wildcard `*.home.lab` entry in your own resolver (dnsmasq, Pi-hole) saves
+A wildcard `*.prod.lab` entry in your own resolver (dnsmasq, Pi-hole) saves
 maintaining the list.
 
 **3d. Check connectivity** before provisioning:
@@ -283,7 +283,7 @@ kubectl get nodes
 
 ## Step 5 — Reach Argo CD
 
-Open **https://argocd.home.lab** (self-signed certificate — accept the warning).
+Open **https://argocd.prod.lab** (self-signed certificate — accept the warning).
 
 Username `admin`. The password is set declaratively as a bcrypt hash in
 `roles/role-kube_init/tasks/argocd/argocd.yml`, so the usual
@@ -445,7 +445,7 @@ entry, because the five charts each use a different ingress schema
 
 ### About the TLS certificates
 
-The certificates are **not** tied to `home.lab`. The chain has no DNS name in it
+The certificates are **not** tied to `prod.lab`. The chain has no DNS name in it
 anywhere — cert-manager's ingress-shim reads each Ingress's `tls[].hosts` and
 mints a certificate with exactly those SANs. Change `global_dns_name`, re-run,
 and you get new certificates for the new domain. The same chain works unchanged
@@ -566,7 +566,7 @@ bootstrap a cluster by hand.
 > `04-ArgoCD/manual/`, and `kubectl apply -f` is not recursive, so applying
 > `04-ArgoCD` can no longer touch the root app. It previously sat here, and
 > applying the directory silently dropped the root app's `global.dnsName` Helm
-> parameter: every ingress host reverted to the catalog default (`home.lab`)
+> parameter: every ingress host reverted to the catalog default (`prod.lab`)
 > and cert-manager reissued every certificate for the wrong name. The root app
 > belongs to Ansible — `--tags argocd` — which renders the parameter from
 > `global_dns_name`. Use `manual/00-bootstrap.yml` only for a hand bootstrap,
@@ -1048,7 +1048,7 @@ entry in `values.yaml`. Already set for `kyverno` and `kube-prometheus-stack`.
 check the child Application's finalizer actually ran:
 `kubectl get application <name> -n argocd -o yaml`.
 
-**Every hostname suddenly reverted to `home.lab`.** Something overwrote the root
+**Every hostname suddenly reverted to `prod.lab`.** Something overwrote the root
 `base-apps` Application without its `global.dnsName` Helm parameter — most likely
 applying a stale bootstrap manifest by hand. Check it:
 
@@ -1064,7 +1064,7 @@ is unaffected, because that ingress comes from the Argo CD Helm release rather
 than from base-apps — so Argo CD staying reachable on the right host is *not*
 evidence the rest is fine.
 
-**Ingress hostname doesn't resolve.** Add `<target-ip> <host>.home.lab` to
+**Ingress hostname doesn't resolve.** Add `<target-ip> <host>.prod.lab` to
 `/etc/hosts` for each component you enabled (step 3c), or port-forward (step 5).
 
 **`acme_mode: AWS` doesn't give you Let's Encrypt.** `templates/acme/AWS/global/issuer.yaml.j2`

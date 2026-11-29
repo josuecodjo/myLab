@@ -20,7 +20,7 @@
 # recursive, so applying that directory can no longer clobber the root app.
 # It previously sat alongside the ApplicationSets, and applying the directory
 # silently dropped the `global.dnsName` Helm parameter below - which reset
-# every component's ingress host to the catalog default (home.lab) and
+# every component's ingress host to the catalog default (prod.lab) and
 # reissued every certificate for the wrong name.
 #
 # The authoritative source is
@@ -62,7 +62,7 @@ spec:
       # TLS SAN in the cluster derives from this one value.
       parameters:
         - name: global.dnsName
-          value: "home.lab"
+          value: "prod.lab"
   ignoreDifferences:
     # Argo CD manages finalizers on the child Applications itself. Any chart
     # shipping a `helm.sh/hook: pre-delete` resource - the Vault Secrets
@@ -85,5 +85,5 @@ spec:
       - RespectIgnoreDifferences=true
     automated:
       # Retries failed attempts 5 times with delays 5s, 10s, 20s, 40s, 80s.
-      prune: true      # Remove resources that disappear from git.
-      selfHeal: true   # Revert drift applied directly to the cluster.
+      prune: true # Remove resources that disappear from git.
+      selfHeal: true # Revert drift applied directly to the cluster.

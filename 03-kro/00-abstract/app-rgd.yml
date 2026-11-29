@@ -75,13 +75,13 @@ spec:
           entryPoints:
             - websecure
           routes:
-            - match: Host(`${schema.spec.name}.home.lab`)
+            - match: Host(`${schema.spec.name}.prod.lab`)
               kind: Rule
               services:
                 - name: ${service.metadata.name}
                   port: 80
           tls:
-            secretName: ${schema.spec.name}.home.lab
+            secretName: ${schema.spec.name}.prod.lab
 
     - id: cert
       includeWhen:
@@ -90,13 +90,13 @@ spec:
         apiVersion: cert-manager.io/v1
         kind: Certificate
         metadata:
-          name: ${schema.spec.name}.home.lab
+          name: ${schema.spec.name}.prod.lab
           annotations:
             argocd.argoproj.io/tracking-id: ${schema.metadata.?annotations["argocd.argoproj.io/tracking-id"]}
         spec:
           dnsNames:
-            - ${schema.spec.name}.home.lab
-          secretName: ${schema.spec.name}.home.lab
+            - ${schema.spec.name}.prod.lab
+          secretName: ${schema.spec.name}.prod.lab
           issuerRef:
             name: local-cluster-issuer
             kind: ClusterIssuer

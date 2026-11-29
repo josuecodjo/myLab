@@ -1,6 +1,6 @@
 ---
 # Global configs
-global_dns_name: home.lab
+global_dns_name: prod.lab
 
 # Acme mode - must match a directory name under templates/acme/ (LOCAL, AWS, Azure).
 # Case matters on a Linux control node.
@@ -43,6 +43,6 @@ argocd_env: ""
 # To add one: apply 04-ArgoCD/manual/argocd-manager.yaml on the spoke, then set
 # these and re-run with --tags argocd.
 spoke_cluster_enabled: false
-spoke_name: dev                 # also picks base-apps/values-<name>.yaml
-spoke_cluster_api: ""           # e.g. https://10.0.0.11:6443
-spoke_kube_context: dev         # a context in your kubeconfig for the spoke
+spoke_name: dev # also picks base-apps/values-<name>.yaml
+spoke_cluster_api: "" # e.g. https://10.0.0.11:6443
+spoke_kube_context: dev # a context in your kubeconfig for the spoke
