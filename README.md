@@ -192,8 +192,7 @@ playbook's `pre_tasks` and override the role defaults:
 global_dns_name: prod.lab       # ingress suffix -> argocd.prod.lab
 acme_mode: LOCAL                # LOCAL | AWS | Azure (case-sensitive!)
 argocd_hostname: argocd
-# argocd_env is superseded: the base-apps ApplicationSet picks
-# values-<cluster>.yaml from each cluster's registration name (steps 6 and 13).
+argocd_env: "prod"              # prod (the full lab) | lite (minimal, see below)
 ```
 
 > `acme_mode` must exactly match a directory name under
@@ -206,9 +205,11 @@ argocd_hostname: argocd
 use DNS-01 and need the credential fields in `vars/k8s.yml` filled in.
 
 **3c. Add DNS entries** so the ingress hostnames resolve. `global_dns_name` is
-the single suffix for the whole cluster — Ansible builds the Argo CD host from it
-*and* hands it to the base-apps chart, which expands it into every component's
-ingress host and TLS SAN. Change it once and everything follows.
+the suffix for the whole cluster: Ansible builds the Argo CD host from it, and
+the catalog's `global.dnsName` (in `base-apps/values-<cluster>.yaml`) expands into
+every other component's ingress host and TLS SAN. On the full lab the two must
+match by hand; on `lite` Ansible passes `global_dns_name` to the catalog itself
+(see [Changing the DNS domain](#changing-the-dns-domain)).
 
 ```bash
 # one line per component you enable
@@ -229,6 +230,32 @@ done
 
 A wildcard `*.prod.lab` entry in your own resolver (dnsmasq, Pi-hole) saves
 maintaining the list.
+
+> **Minimal lab (`lite`)** — for someone who wants the GitOps loop without the
+> full suite. Set `argocd_env: "lite"` in `vars/k8s.yml` and run the playbook as
+> usual. The machine registers as `lite`, and `argocd-apps/base-apps/values-lite.yaml`
+> renders **only** Argo Rollouts, a slim kube-prometheus-stack (Prometheus +
+> Grafana, no Alertmanager, 2-day retention) and the php-apache HPA demo, next
+> to the k3s, cert-manager and Argo CD that Ansible installs (Argo CD without
+> Dex or notifications). Roughly 2 vCPU / 4 GB.
+>
+> - **Any domain works**: Ansible hands `global_dns_name` to the catalog, so it is
+>   set in one place. Prefer `.lab`, `.internal` or `.home.arpa`; avoid `.local`
+>   (mDNS) and real public domains (`.dev` and `.app` also force HTTPS). Resolve
+>   `argocd.`, `grafana.` and `rollouts.<domain>` to the node and trust
+>   `00-kubeSetup/homelab-ca.crt` once. `acme_mode: AWS`/`Azure` still need a
+>   zone you control.
+> - **On the command line instead**, `-e argocd_env=lite` must come *after*
+>   `-e @vars/k8s.yml`, or the file's value wins. The playbook prints the profile
+>   it resolved (`Lab profile: ...`) before installing Argo CD.
+> - **Not on lite**: Steps 7–11 and 13 (kro, Kargo, Vault, the dev spoke) need
+>   the full profile. `dev` and `qa` are not accepted here; they are spoke
+>   overlays, registered from the hub in Step 13.
+> - **Prod and dev are unaffected**: nothing outside a cluster registered as
+>   `lite` reads `values-lite.yaml`, and new catalog entries never reach lite —
+>   its allow-list (`onlyApps`) names exactly what it runs.
+> - **No cluster at all?** [`07-observed-shop`](07-observed-shop/README.md) runs
+>   the observability story on Docker alone (`make up`).
 
 **3d. Check connectivity** before provisioning:
 
@@ -419,18 +446,22 @@ helm template base-apps base-apps -f base-apps/values.yaml -f base-apps/values-d
 One variable drives every hostname:
 
 ```
-vars/k8s.yml: global_dns_name
-      │
-      ├─► argocd_hostname + global_dns_name  ──► Argo CD ingress + TLS
-      │
-      └─► bootstrap.yml.j2 helm parameter `global.dnsName`
-                 │
-                 └─► base-apps chart ──► templatedValues ──► each component's
-                                          ingress host + TLS SAN
+vars/k8s.yml: global_dns_name ──► argocd_hostname + global_dns_name ──► Argo CD ingress + TLS
+
+base-apps/values-<cluster>.yaml: global.dnsName
+      │   (lite only: the ApplicationSet sets it from global_dns_name instead)
+      └─► base-apps chart ──► templatedValues ──► each component's
+                                ingress host + TLS SAN
 ```
 
-To move a cluster to a different domain, set `global_dns_name`, re-run
-`--tags argocd`, and update DNS. Nothing else changes — the certificates are not
+On the full lab the two are set separately and must match: the ApplicationSet
+also renders the spokes' root apps, so it cannot pass the hub's domain to all of
+them. On `lite`, a single-cluster profile, it does, so `global_dns_name` alone
+decides.
+
+To move a cluster to a different domain, set `global_dns_name` (and, on the full
+lab, `global.dnsName` in its `values-<cluster>.yaml`), re-run `--tags argocd`,
+and update DNS. Nothing else changes — the certificates are not
 pinned to a domain (see below), and no hostname is hardcoded in `app_charts/`.
 
 Per-component subdomains live in the `templatedValues` block of each catalog
