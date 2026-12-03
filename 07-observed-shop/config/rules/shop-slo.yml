@@ -1,0 +1,104 @@
+# Observed Shop: SLOs and alerts.
+#
+# Loaded as-is by the local Prometheus, and wrapped in a PrometheusRule for the
+# cluster (scripts/render-k8s.sh), so the two never drift.
+#
+# Everything is grouped by k8s_namespace_name: in the cluster each environment
+# (argo-dev-01, pp-01, prod-01) has its own SLO and its own alerts. Locally the
+# label does not exist, and the grouping yields one series with it empty.
+#
+# SLO: 99.5% of checkouts succeed (error budget 0.5%).
+#
+# Burn-rate alerts follow the multi-window pattern from the Google SRE workbook,
+# with the windows COMPRESSED so a 10-minute demo can show them:
+#
+#                  workbook        here      burn rate
+#   fast (page)    1h  and 5m      5m and 1m   14.4x
+#   slow (ticket)  6h  and 30m     30m and 5m   6x
+#
+# Restore the workbook windows before using these anywhere real.
+groups:
+  - name: shop-slo-recording
+    interval: 15s
+    rules:
+      # `errors or requests * 0`: a namespace with no failures has no error
+      # series at all, and the ratio must be 0 there, not missing.
+      - record: shop:checkout_error_ratio:rate1m
+        expr: |
+          (
+            sum by (k8s_namespace_name) (rate(traces_span_metrics_calls_total{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[1m]))
+            or sum by (k8s_namespace_name) (rate(traces_span_metrics_calls_total{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER"}[1m])) * 0
+          )
+          / sum by (k8s_namespace_name) (rate(traces_span_metrics_calls_total{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER"}[1m]))
+      - record: shop:checkout_error_ratio:rate5m
+        expr: |
+          (
+            sum by (k8s_namespace_name) (rate(traces_span_metrics_calls_total{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[5m]))
+            or sum by (k8s_namespace_name) (rate(traces_span_metrics_calls_total{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER"}[5m])) * 0
+          )
+          / sum by (k8s_namespace_name) (rate(traces_span_metrics_calls_total{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER"}[5m]))
+      - record: shop:checkout_error_ratio:rate30m
+        expr: |
+          (
+            sum by (k8s_namespace_name) (rate(traces_span_metrics_calls_total{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[30m]))
+            or sum by (k8s_namespace_name) (rate(traces_span_metrics_calls_total{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER"}[30m])) * 0
+          )
+          / sum by (k8s_namespace_name) (rate(traces_span_metrics_calls_total{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER"}[30m]))
+      - record: shop:checkout_latency_p95:2m
+        expr: histogram_quantile(0.95, sum by (k8s_namespace_name, le) (rate(traces_span_metrics_duration_milliseconds_bucket{service_name="storefront",span_name="POST /api/checkout",span_kind="SPAN_KIND_SERVER"}[2m])))
+
+  - name: shop-slo-alerts
+    rules:
+      - alert: CheckoutErrorBudgetBurnFast
+        expr: shop:checkout_error_ratio:rate5m > (14.4 * 0.005) and shop:checkout_error_ratio:rate1m > (14.4 * 0.005)
+        for: 1m
+        labels: { severity: page, slo: checkout-success }
+        annotations:
+          summary: "Checkout is burning its error budget 14x too fast {{ with $labels.k8s_namespace_name }}in {{ . }}{{ end }}"
+          description: "{{ $value | humanizePercentage }} of checkouts are failing. The alert says THAT, not WHY: open the latency panel's exemplars or Explore > Tempo > { status = error }."
+          runbook_url: "https://github.com/josuecodjo/myLab/blob/main/07-observed-shop/README.md#runbook-checkout-errors"
+
+      - alert: CheckoutErrorBudgetBurnSlow
+        expr: shop:checkout_error_ratio:rate30m > (6 * 0.005) and shop:checkout_error_ratio:rate5m > (6 * 0.005)
+        for: 2m
+        labels: { severity: ticket, slo: checkout-success }
+        annotations:
+          summary: "Checkout errors will exhaust the error budget early {{ with $labels.k8s_namespace_name }}in {{ . }}{{ end }}"
+          runbook_url: "https://github.com/josuecodjo/myLab/blob/main/07-observed-shop/README.md#runbook-checkout-errors"
+
+      - alert: CheckoutLatencyHigh
+        expr: shop:checkout_latency_p95:2m > 1000
+        for: 1m
+        labels: { severity: page, slo: checkout-latency }
+        annotations:
+          summary: "Checkout p95 above 1s ({{ $value | humanize }} ms) {{ with $labels.k8s_namespace_name }}in {{ . }}{{ end }}"
+          runbook_url: "https://github.com/josuecodjo/myLab/blob/main/07-observed-shop/README.md#runbook-checkout-latency"
+
+      - alert: FulfilmentBacklog
+        expr: sum by (namespace) (rabbitmq_queue_messages_ready{queue="orders.paid"}) > 50
+        for: 1m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $value }} paid orders are waiting for the worker"
+          description: "Every HTTP dashboard can be green while this grows: the delay is after the response."
+          runbook_url: "https://github.com/josuecodjo/myLab/blob/main/07-observed-shop/README.md#runbook-fulfilment-backlog"
+
+      - alert: CatalogueCacheIneffective
+        expr: |
+          sum by (namespace) (rate(redis_keyspace_misses_total[2m]))
+            / (sum by (namespace) (rate(redis_keyspace_hits_total[2m])) + sum by (namespace) (rate(redis_keyspace_misses_total[2m]))) > 0.5
+        for: 1m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Most catalogue reads miss the cache and go to Postgres"
+          runbook_url: "https://github.com/josuecodjo/myLab/blob/main/07-observed-shop/README.md#runbook-cache"
+
+      # Matches both spellings: collector 0.115 exports these without the
+      # _total suffix, later versions with it. A rename must not blind this.
+      - alert: TelemetryExportFailing
+        expr: sum(rate({__name__=~"otelcol_exporter_send_failed_spans(_total)?"}[5m])) > 0 or sum(rate({__name__=~"otelcol_exporter_send_failed_log_records(_total)?"}[5m])) > 0
+        for: 2m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The collector is failing to export telemetry"
+          description: "Dashboards may look quiet because data is missing, not because the system is."

@@ -292,3 +292,9 @@ layer; its config is a later wave).
 
 Traces are deliberately not in this kit: they need an instrumented application,
 which is its own exercise.
+
+That exercise is [07-observed-shop](../07-observed-shop/README.md): the
+in-cluster pipeline described above (agent DaemonSet answering the Step 4 wall
+with `k8sattributes`, a gateway with span metrics and tail sampling, Tempo, Loki),
+plus a real application to point it at, and five faults that metrics alone
+cannot explain.

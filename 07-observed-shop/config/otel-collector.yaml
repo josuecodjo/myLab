@@ -1,0 +1,75 @@
+# Local collector: one process doing what the cluster splits in two (agent
+# DaemonSet + gateway). Same connectors, same metric names, so the dashboard,
+# the alerts and the canary analysis query identical series in both places.
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http:
+        endpoint: 0.0.0.0:4318
+        # The browser posts storefront-browser spans here directly.
+        cors:
+          allowed_origins: ["http://localhost:8080"]
+
+processors:
+  batch: {}
+  # Health checks and the admin page's 2-second poll are noise, not traffic.
+  filter/noise:
+    error_mode: ignore
+    traces:
+      span:
+        - 'IsMatch(attributes["url.path"], "^/(healthz|readyz|version)$")'
+        - 'IsMatch(attributes["http.target"], "^/(healthz|readyz|version)$")'
+
+connectors:
+  # RED metrics computed from spans, with exemplars (a trace id on each point).
+  # service.version is a dimension: that is what lets the canary analysis
+  # compare the new version against the old one on the same metric.
+  spanmetrics:
+    histogram:
+      explicit:
+        buckets: [10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 3s, 5s]
+    dimensions:
+      - name: service.version
+      - name: service.namespace
+      - name: http.response.status_code
+    exemplars:
+      enabled: true
+    metrics_flush_interval: 5s
+
+  # Dependency map. PRODUCER/CONSUMER pairs (RabbitMQ) become edges too.
+  servicegraph:
+    latency_histogram_buckets: [10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 3s, 5s]
+    virtual_node_peer_attributes: [peer.service, db.system, messaging.system]
+    store:
+      ttl: 10s
+      max_items: 5000
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls: { insecure: true }
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    enable_open_metrics: true   # required to expose exemplars
+    resource_to_telemetry_conversion:
+      enabled: false
+
+service:
+  telemetry:
+    metrics:
+      address: 0.0.0.0:8888     # the pipeline's own health, scraped like any target
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/noise, batch]
+      exporters: [otlp/tempo, spanmetrics, servicegraph]
+    metrics:
+      receivers: [spanmetrics, servicegraph]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/loki]

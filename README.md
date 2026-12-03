@@ -28,9 +28,10 @@ Argo CD creates the rest — on this cluster, and on any other you register.
 14. [Step 11 — Vault](#step-11--vault-optional-needs-manual-initialisation)
 15. [Step 12 — Observability from outside](#step-12--observability-from-outside-the-cluster)
 16. [Step 13 — Add a dev cluster](#step-13--add-a-dev-cluster-supervised-by-this-one)
-17. [Teardown](#teardown)
-18. [Troubleshooting](#troubleshooting)
-19. [Known gaps](#known-gaps)
+17. [Step 14 — Observed shop](#step-14--observed-shop-in-cluster-observability-on-a-real-app)
+18. [Teardown](#teardown)
+19. [Troubleshooting](#troubleshooting)
+20. [Known gaps](#known-gaps)
 
 ---
 
@@ -993,6 +994,25 @@ kubectl exec -n monitoring prometheus-kube-prometheus-stack-prometheus-0 \
 
 Finally, `06-observability/scripts/load-test.sh` run against dev should show the
 spike in the hub's Grafana through that datasource.
+
+---
+
+## Step 14 — Observed shop: in-cluster observability on a real app
+
+The capstone, and the next rung after Step 12: a five-service Python shop (UI,
+Postgres, Redis, RabbitMQ) instrumented by the OpenTelemetry Operator. It gets
+the in-cluster pipeline (agent + gateway collectors, Tempo, Loki, span metrics
+with exemplars) and SLO burn-rate alerts, and its canaries are judged on real
+traffic. Walkthrough: [07-observed-shop/README.md](07-observed-shop/README.md).
+
+| Part | Lives in |
+|---|---|
+| Local loop (docker compose, five fault scenarios, dashboard, alerts) | `07-observed-shop/` |
+| Telemetry runtime: Operator, Tempo, Loki, CloudNativePG, collectors | `argocd-apps`: `base-apps/values.yaml` (waves 0–2) and `declarative/apps/observability-pipeline/` |
+| The app, its chart, Kargo stages and SLO verification | `cgi-devsecops` (`apps/observed-shop`, `app-template-chart` 1.4.0, `apps-deploy-argo`) |
+
+Start with `cd 07-observed-shop && make up`: the whole story runs on a laptop
+before anything touches the cluster.
 
 ---
 
