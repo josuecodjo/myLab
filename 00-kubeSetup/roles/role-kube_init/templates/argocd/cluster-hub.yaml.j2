@@ -7,7 +7,9 @@
 # no Secret and therefore no labels. Without this, the hub would be skipped.
 #
 # It also gives the hub a NAME, which is what picks its values file:
-# `values-prod.yaml`. Rename this and you must rename that file too.
+# `values-<name>.yaml`. The name is `argocd_env` from vars/k8s.yml: "prod" (the
+# full hub, values-prod.yaml) or "lite" (the minimal standalone lab,
+# values-lite.yaml). Rendered by role-kube_init (tasks/argocd/argocd.yml).
 #
 # Apply on the HUB:  kubectl apply -f 04-ArgoCD/manual/cluster-hub.yaml
 apiVersion: v1
@@ -20,7 +22,7 @@ metadata:
     lab.homelab/managed: "true"
 type: Opaque
 stringData:
-  name: prod
+  name: {{ hub_name }}
   server: https://kubernetes.default.svc
   # No credentials: in-cluster access uses the Argo CD service account.
   config: |

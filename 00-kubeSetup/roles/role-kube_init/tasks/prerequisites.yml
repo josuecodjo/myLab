@@ -8,3 +8,30 @@
   community.general.snap:
     name: helm
     classic: true
+
+# Ubuntu 26.04 (kernel 7.0.0-41+) with the default
+# kernel.apparmor_restrict_unprivileged_unconfined=1 gives every k3s container
+# the stacked AppArmor label `cri-containerd.apparmor.d//&unconfined`, and
+# containerd's default profile then refuses signals between processes of the
+# SAME container. Anything that signals itself breaks: PostgreSQL never finishes
+# starting ("could not signal for checkpoint: Permission denied", "pg_ctl: could
+# not send stop signal"). Seen on stormy with CloudNativePG.
+#
+# This relaxes one Ubuntu hardening default, host-wide. Remove it once k3s ships
+# the containerd fix (k3s-io/k3s#15079, containerd/containerd#14487).
+# Containers only take the new label when they (re)start.
+- name: Let containers signal their own processes (Ubuntu 26.04 AppArmor stacking)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-apparmor-k3s.conf
+    content: |
+      # Managed by myLab 00-kubeSetup (role-kube_init/tasks/prerequisites.yml)
+      kernel.apparmor_restrict_unprivileged_unconfined = 0
+    mode: "0644"
+  register: _apparmor_sysctl
+  when:
+    - ansible_facts['distribution'] == 'Ubuntu'
+    - ansible_facts['distribution_version'] is version('26.04', '>=')
+
+- name: Apply it now, without a reboot
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/60-apparmor-k3s.conf
+  when: _apparmor_sysctl is changed

@@ -1,4 +1,25 @@
 ---
+# Which catalog profile this cluster runs. `argocd_env` names the hub's
+# registration, and the base-apps ApplicationSet loads values-<name>.yaml for it.
+# Empty means prod, which is also what vars/k8s.yml sets.
+- name: Resolve the lab profile from argocd_env
+  ansible.builtin.set_fact:
+    hub_name: "{{ argocd_env | default('', true) or 'prod' }}"
+
+- name: Only hub profiles are accepted
+  ansible.builtin.assert:
+    that: hub_name in ['prod', 'lite']
+    fail_msg: >-
+      argocd_env={{ hub_name }} is not a hub profile. Use "prod" (the full lab)
+      or "lite" (minimal standalone). dev and qa are SPOKE overlays: a spoke is
+      registered from the hub with spoke_name (README Step 13), never installed
+      as a hub. If you passed -e argocd_env=..., put it AFTER -e @vars/k8s.yml,
+      or the file's value wins.
+
+- name: Show the profile
+  ansible.builtin.debug:
+    msg: "Lab profile: {{ hub_name }} -> base-apps/values-{{ hub_name }}.yaml"
+
 - name: argocd.yml
   ansible.builtin.include_tasks: argocd.yml
 

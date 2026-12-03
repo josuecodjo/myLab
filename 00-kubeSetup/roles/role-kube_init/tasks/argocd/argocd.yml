@@ -13,7 +13,14 @@
     release_namespace: argocd
     create_namespace: true
     state: present
-    values:
+    # Lite only: no SSO (Dex) and no notifications controller. On prod the merge
+    # adds nothing, so its Helm values are exactly what they were.
+    values: "{{ _argocd_values | combine(_argocd_lite_values if hub_name == 'lite' else {}, recursive=True) }}"
+  vars:
+    _argocd_lite_values:
+      dex: {enabled: false}
+      notifications: {enabled: false}
+    _argocd_values:
       global:
         domain: "{{ argocd_hostname }}.{{ global_dns_name }}"
       configs:
@@ -87,8 +94,8 @@
     dest: "{{ v_global_install_path }}/argocd/tools-project.yml"
 
 - name: Register this cluster (the hub) so the ApplicationSet can select it
-  copy:
-    src: "argocd/cluster-hub.yaml"
+  template:
+    src: "argocd/cluster-hub.yaml.j2"
     dest: "{{ v_global_install_path }}/argocd/cluster-hub.yaml"
 
 - name: Render the base-apps ApplicationSet
@@ -104,7 +111,7 @@
   command: kubectl apply -f {{ v_global_install_path }}/argocd
 
 - name: Wait for the hub's root Application to be generated
-  command: kubectl get application base-apps-prod -n argocd
+  command: kubectl get application base-apps-{{ hub_name }} -n argocd
   register: _hub_root
   until: _hub_root.rc == 0
   retries: 12

@@ -86,6 +86,15 @@ spec:
             # running Applications would be renamed.
             - name: renderedForCluster
               value: '{% raw %}{{ .name }}{% endraw %}'
+{% if hub_name == 'lite' %}
+            # Lite only: the domain comes from global_dns_name (vars/k8s.yml), so a
+            # lite user picks any domain without editing the catalog. Not on the
+            # full hub: this ApplicationSet also renders the spokes' root apps,
+            # and a shared parameter would hand them the hub's domain. A lite
+            # cluster is single-cluster by design.
+            - name: global.dnsName
+              value: '{{ global_dns_name }}'
+{% endif %}
       syncPolicy:
         syncOptions:
           - CreateNamespace=true

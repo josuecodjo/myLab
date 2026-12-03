@@ -30,10 +30,9 @@ argocd_hostname: argocd
 argocd_apps_repo_url: https://github.com/josuecodjo/argocd-apps.git
 argocd_apps_revision: HEAD
 
-# Environment overlay layered on base-apps/values.yaml.
-# "" -> catalog defaults only. Set to dev, qa or prod to also load
-# base-apps/values-<env>.yaml from the argocd-apps repo.
-# SUPERSEDED - see vars/k8s.yml. Read only by the superseded bootstrap.yml.j2.
+# Lab profile = the hub's registration name, which picks
+# base-apps/values-<name>.yaml: "prod" (full lab) or "lite" (minimal
+# standalone). Empty means prod. vars/k8s.yml normally sets it.
 argocd_env: ""
 
 # --- spoke (additional) clusters ----------------------------------------------

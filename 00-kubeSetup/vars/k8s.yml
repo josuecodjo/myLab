@@ -23,9 +23,15 @@ aws_secret_access_key: changeme
 # ArgoCD
 argocd_hostname: argocd
 
-# Which base-apps overlay the root app-of-apps should layer on values.yaml.
-# "" = catalog defaults only. Options: dev, qa, prod.
-# SUPERSEDED: per-cluster values files are now chosen by the base-apps
-# ApplicationSet from each cluster's registration name (values-<cluster>.yaml).
-# Only the superseded bootstrap.yml.j2 still reads this.
-argocd_env: "prod"
+# Which lab profile this machine runs (the hub's registration name, which picks
+# argocd-apps/base-apps/values-<name>.yaml):
+#   "prod"  the full lab: the hub that Steps 6-13 describe (default)
+#   "lite"  a minimal standalone lab: Argo CD, Argo Rollouts, slim
+#           Prometheus + Grafana, php-apache. ~2 vCPU / 4 GB. Any
+#           global_dns_name works with it (see README "Minimal lab").
+# dev and qa are not valid here: they are spoke overlays, registered from the
+# hub with spoke_name (Step 13).
+# Overriding on the command line? -e argocd_env=lite must come AFTER
+# -e @vars/k8s.yml, or this file's value wins.
+argocd_env: "lite"
+# argocd_env: ""  #for full lab
