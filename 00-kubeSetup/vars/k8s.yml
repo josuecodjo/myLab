@@ -34,4 +34,3 @@ argocd_hostname: argocd
 # Overriding on the command line? -e argocd_env=lite must come AFTER
 # -e @vars/k8s.yml, or this file's value wins.
 argocd_env: "lite"
-# argocd_env: ""  #for full lab

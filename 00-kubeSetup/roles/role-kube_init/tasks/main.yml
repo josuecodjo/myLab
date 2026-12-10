@@ -17,6 +17,12 @@
       tags: [never, k3s-neutral]
 
     - block:
+        - name: Agent Substrate node preparation (kagent 1.0)
+          ansible.builtin.include_tasks: substrate/main.yml
+      when: substrate_node_prep | bool
+      tags: [substrate]
+
+    - block:
         - name: Certmanager Install
           ansible.builtin.include_tasks: certmanager/main.yml
       tags: [certmanager]
@@ -25,6 +31,12 @@
         - name: ArgoCD Install
           ansible.builtin.include_tasks: argocd/main.yml
       tags: [argocd]
+
+    - block:
+        - name: kagent / Agent Substrate bootstrap (pools, DB roles, Secrets)
+          ansible.builtin.include_tasks: kagent/main.yml
+      when: kagent_bootstrap | bool
+      tags: [kagent]
 
     - block:
         - name: AWX Install

@@ -1,0 +1,89 @@
+---
+# Node preparation for Agent Substrate, the runtime under kagent 1.0.
+#
+# There is deliberately NO gVisor install here. Substrate does not use a host
+# runsc or a RuntimeClass: its atelet DaemonSet downloads the pinned gVisor
+# release (runsc + helpers) from gs://gvisor into /var/lib/ate and its worker
+# pods run every agent inside it. A host runsc would be an unused second copy.
+# What the node does need:
+#   - cgroup v2           Substrate enforces sandbox CPU through cpu.max
+#   - PSI (optional)      memory-pressure kills only work when the kernel has it
+#   - egress to gs://gvisor, or atelet cannot fetch the runtime at all
+#   - larger neighbour tables, recommended above ~1000 sandboxes; cheap to set
+# The proxy_arp/proxy_ndp pair is opt-in, see substrate_gvisor_proxy_arp in
+# defaults/main.yml.
+
+- name: Substrate | read the cgroup filesystem type
+  ansible.builtin.command: stat -fc %T /sys/fs/cgroup
+  register: _substrate_cgroupfs
+  changed_when: false
+  check_mode: false # read-only; the assert below needs a real answer in --check
+
+- name: Substrate | require cgroup v2
+  ansible.builtin.assert:
+    that: _substrate_cgroupfs.stdout == 'cgroup2fs'
+    fail_msg: >-
+      /sys/fs/cgroup is {{ _substrate_cgroupfs.stdout }}, not cgroup2fs. Agent
+      Substrate needs cgroup v2 (it caps each sandbox through cpu.max). Boot
+      with systemd.unified_cgroup_hierarchy=1, or set substrate_node_prep:
+      false if this host will not run kagent.
+    quiet: true
+
+- name: Substrate | check for memory pressure stall information (PSI)
+  ansible.builtin.stat:
+    path: /proc/pressure/memory
+  register: _substrate_psi
+
+- name: Substrate | warn when PSI is unavailable
+  ansible.builtin.debug:
+    msg: >-
+      /proc/pressure/memory is missing, so the kernel has PSI off. Substrate
+      still runs, but its memory-pressure handling for sandboxes is inactive.
+      Boot with psi=1 to enable it.
+  when: not _substrate_psi.stat.exists
+
+# proxy_arp/proxy_ndp are written explicitly either way, so turning the
+# variable back off restores the kernel default instead of leaving 1 behind.
+- name: Substrate | kernel settings
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/90-agent-substrate.conf
+    content: |
+      # Managed by myLab 00-kubeSetup (role-kube_init/tasks/substrate/main.yml)
+      # Neighbour-table sizes recommended by Agent Substrate above ~1000 sandboxes.
+      net.ipv4.neigh.default.gc_thresh1 = 4096
+      net.ipv4.neigh.default.gc_thresh2 = 16384
+      net.ipv4.neigh.default.gc_thresh3 = 32768
+      # gVisor loopback pod-to-pod networking (substrate_gvisor_proxy_arp).
+      net.ipv4.conf.all.proxy_arp = {{ 1 if substrate_gvisor_proxy_arp | bool else 0 }}
+      net.ipv6.conf.all.proxy_ndp = {{ 1 if substrate_gvisor_proxy_arp | bool else 0 }}
+    mode: "0644"
+  register: _substrate_sysctl
+
+- name: Substrate | apply kernel settings now, without a reboot
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/90-agent-substrate.conf
+  when: _substrate_sysctl is changed
+
+# Probes the exact release atelet will download, from this node, so a blocked
+# egress shows up here and not as an agent stuck in RuntimePreparationFailed.
+- name: Substrate | check this node can download the gVisor release
+  ansible.builtin.uri:
+    url: "https://storage.googleapis.com/gvisor/releases/release/{{ substrate_gvisor_release }}/{{ ansible_facts['architecture'] }}/gvisor.tar.zstd"
+    method: HEAD
+    timeout: 15
+  register: _substrate_gvisor
+  failed_when: false
+  check_mode: false # a HEAD request changes nothing; run it in --check too
+  when: substrate_gvisor_release | length > 0
+
+- name: Substrate | fail when the gVisor release is unreachable
+  ansible.builtin.fail:
+    msg: >-
+      HEAD {{ _substrate_gvisor.url | default('') }} returned
+      {{ _substrate_gvisor.status | default('no response') }}. atelet downloads
+      gVisor from this bucket at runtime, so agents cannot start without it.
+      Open egress to storage.googleapis.com, or host a copy, point the
+      substrate chart's SandboxConfig at it, and set substrate_gvisor_release: ""
+      to skip this check.
+  when:
+    - substrate_gvisor_release | length > 0
+    - _substrate_gvisor.status | default(0) != 200

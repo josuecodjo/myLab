@@ -1,0 +1,313 @@
+---
+# kagent 1.0 / Agent Substrate bootstrap: the part of the install Git cannot
+# hold. Everything else (CRDs, charts, database, agents) is in argocd-apps,
+# synced by base-apps in waves 0, 2 and 5-9.
+#
+# Creates, each only if missing or idempotently:
+#   1. the kubectl-ate plugin on the node
+#   2. namespaces kagent (labelled ate.dev/api-access=true), ate-system,
+#      podcertificate-controller-system
+#   3. the six identity pools (`kubectl ate admin make-*`; the docs give no
+#      declarative way to produce their format) and the actor-id-ca-certs
+#      Secret derived from one of them
+#   4. ConfigMap ate-api-authentication (trusts this cluster's SA tokens)
+#   5. Secret kagent-rustfs-credentials for the bundled snapshot store
+#   6. database roles and schemas, by running kagent's and Substrate's
+#      setup.sql in the kagent-db CNPG cluster, then the four connection Secrets
+#   7. Secret kagent-anthropic from $ANTHROPIC_API_KEY on the control node
+#
+# Re-run safely with --tags kagent. Pools are never rotated here: the make-*
+# commands refuse to overwrite. To rotate one, delete its Secret and re-run.
+
+- name: Kagent | pick the release architecture
+  ansible.builtin.set_fact:
+    _kagent_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+    _kagent_ate_bin: /usr/local/bin/kubectl-ate
+    _kagent_pools:
+      - {cmd: make-ca-pool, name: service-dns-ca-pool, ns: podcertificate-controller-system, flags: "--ca-id=1 --key-type=ED25519"}
+      - {cmd: make-ca-pool, name: postgres-ca-pool, ns: podcertificate-controller-system, flags: "--ca-id=1 --key-type=ED25519"}
+      - {cmd: make-ca-pool, name: pod-identity-ca-pool, ns: podcertificate-controller-system, flags: "--ca-id=1 --key-type=ED25519"}
+      - {cmd: make-jwt-pool, name: actor-id-jwt-pool, ns: ate-system, flags: "--key-id=1"}
+      - {cmd: make-ca-pool, name: actor-id-ca-pool, ns: ate-system, flags: "--ca-id=1 --key-type=ED25519"}
+      - {cmd: make-ca-pool, name: egress-mitm-ca-pool, ns: ate-system, flags: "--ca-id=1 --key-type=ECDSAP256"}
+
+- name: Kagent | tools the bootstrap uses (jq, openssl)
+  ansible.builtin.apt:
+    name: [jq, openssl]
+    state: present
+
+- name: Kagent | install the kubectl-ate plugin (checksum-verified)
+  ansible.builtin.get_url:
+    url: "https://github.com/kagent-dev/substrate/releases/download/{{ kagent_ate_version }}/kubectl-ate-linux-{{ _kagent_arch }}"
+    checksum: "sha256:https://github.com/kagent-dev/substrate/releases/download/{{ kagent_ate_version }}/kubectl-ate-linux-{{ _kagent_arch }}.sha256"
+    dest: "{{ _kagent_ate_bin }}"
+    mode: "0755"
+
+- name: Kagent | namespaces
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: |
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: kagent
+        labels:
+          # The ate-system NetworkPolicies admit API calls only from namespaces
+          # with this label; without it kagent's controller times out at start.
+          ate.dev/api-access: "true"
+      ---
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: ate-system
+      ---
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: podcertificate-controller-system
+  register: _kagent_ns
+  changed_when: "'created' in _kagent_ns.stdout or 'configured' in _kagent_ns.stdout"
+
+# --- identity pools -----------------------------------------------------------
+- name: Kagent | check which pool Secrets exist
+  ansible.builtin.command: "kubectl get secret {{ item.name }} -n {{ item.ns }} -o name"
+  loop: "{{ _kagent_pools }}"
+  loop_control:
+    label: "{{ item.ns }}/{{ item.name }}"
+  register: _kagent_pool_check
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: Kagent | create missing pools
+  ansible.builtin.command: >-
+    {{ _kagent_ate_bin }} admin {{ item.item.cmd }} {{ item.item.flags }}
+    --name={{ item.item.name }} --secret-namespace={{ item.item.ns }}
+  loop: "{{ _kagent_pool_check.results }}"
+  loop_control:
+    label: "{{ item.item.ns }}/{{ item.item.name }}"
+  when: item.rc != 0
+  changed_when: true
+
+- name: Kagent | check for actor-id-ca-certs
+  ansible.builtin.command: kubectl get secret actor-id-ca-certs -n ate-system -o name
+  register: _kagent_ca_certs
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+# The root certificate of actor-id-ca-pool, in PEM, as the install docs derive it.
+- name: Kagent | create actor-id-ca-certs from the actor-id CA pool
+  ansible.builtin.shell: |
+    set -euo pipefail
+    pem="$(kubectl get secret actor-id-ca-pool -n ate-system -o jsonpath='{.data.pool}' \
+      | base64 --decode | jq -r '.CAs[0].RootCertificateDER' | base64 --decode \
+      | openssl x509 -inform der -outform pem)"
+    kubectl create secret generic actor-id-ca-certs -n ate-system --from-literal=ca.crt="${pem}"
+  args:
+    executable: /bin/bash
+  when: _kagent_ca_certs.rc != 0
+  changed_when: true
+
+# --- API authentication -------------------------------------------------------
+- name: Kagent | discover this cluster's service account token issuer
+  ansible.builtin.command: kubectl get --raw /.well-known/openid-configuration
+  register: _kagent_oidc
+  changed_when: false
+  check_mode: false
+
+- name: Kagent | ate-api-authentication (trust in-cluster service account tokens)
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: ate-api-authentication
+        namespace: ate-system
+      data:
+        authentication.yaml: |
+          jwtProviders:
+          - name: kubernetes
+            issuer: {{ (_kagent_oidc.stdout | from_json).issuer }}
+            audiences: [api.ate-system.svc]
+            certificateAuthorityFile: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            discoveryTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+  register: _kagent_authn
+  changed_when: "'created' in _kagent_authn.stdout or 'configured' in _kagent_authn.stdout"
+
+# The substrate chart's bundled RustFS uses rustfsadmin/rustfsadmin unless its
+# values say otherwise (they are in Git, so there is no secret to protect).
+# atelet reads these two keys.
+- name: Kagent | kagent-rustfs-credentials
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: kagent-rustfs-credentials
+        namespace: ate-system
+      stringData:
+        AWS_ACCESS_KEY_ID: rustfsadmin
+        AWS_SECRET_ACCESS_KEY: rustfsadmin
+  register: _kagent_rustfs
+  changed_when: "'created' in _kagent_rustfs.stdout or 'configured' in _kagent_rustfs.stdout"
+
+# --- database -----------------------------------------------------------------
+# kagent-db is argocd-apps sync wave 2. On a fresh cluster this waits for Argo
+# CD to get there; on a running one it returns at once.
+- name: Kagent | wait for the kagent-db PostgreSQL cluster
+  ansible.builtin.command: >-
+    kubectl get clusters.postgresql.cnpg.io {{ kagent_db_cluster }} -n {{ kagent_db_namespace }}
+    -o jsonpath={.status.phase}
+  register: _kagent_db_phase
+  until: _kagent_db_phase.stdout == 'Cluster in healthy state'
+  retries: "{{ kagent_db_wait_retries }}"
+  delay: 20
+  changed_when: false
+  check_mode: false
+
+- name: Kagent | find the primary
+  ansible.builtin.command: >-
+    kubectl get clusters.postgresql.cnpg.io {{ kagent_db_cluster }} -n {{ kagent_db_namespace }}
+    -o jsonpath={.status.currentPrimary}
+  register: _kagent_db_primary
+  changed_when: false
+  check_mode: false
+
+# The four login passwords live in ONE Secret next to the database, generated
+# once. Every run reads them back, so re-running never rotates anything.
+- name: Kagent | check for the login password Secret
+  ansible.builtin.command: kubectl get secret kagent-db-logins -n {{ kagent_db_namespace }} -o name
+  register: _kagent_logins_check
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: Kagent | generate login passwords (first run only)
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: kagent-db-logins
+        namespace: {{ kagent_db_namespace }}
+      stringData:
+        kagent_owner_user: {{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+        kagent_readwrite_user: {{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+        substrate_owner_user: {{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+        substrate_readwrite_user: {{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+  when: _kagent_logins_check.rc != 0
+  changed_when: true
+  no_log: true
+
+- name: Kagent | read the login passwords
+  ansible.builtin.command: kubectl get secret kagent-db-logins -n {{ kagent_db_namespace }} -o jsonpath={.data}
+  register: _kagent_logins_raw
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Kagent | decode the login passwords
+  ansible.builtin.set_fact:
+    _kagent_pw: "{{ dict(_raw.keys() | list | zip(_raw.values() | map('b64decode') | list)) }}"
+  vars:
+    _raw: "{{ _kagent_logins_raw.stdout | from_json }}"
+  no_log: true
+
+- name: Kagent | fetch the setup scripts (pinned to the installed releases)
+  ansible.builtin.uri:
+    url: "{{ item.url }}"
+    return_content: true
+  loop:
+    - {product: kagent, url: "https://raw.githubusercontent.com/kagent-dev/kagent/refs/tags/{{ kagent_version }}/go/core/pkg/postgressetup/setup.sql"}
+    - {product: substrate, url: "https://raw.githubusercontent.com/kagent-dev/substrate/refs/tags/{{ substrate_version }}/pkg/postgressetup/setup.sql"}
+  loop_control:
+    label: "{{ item.product }}"
+  register: _kagent_sql
+  check_mode: false
+
+# Variables go in as \set lines on stdin, ahead of the script, so passwords
+# never appear on a command line. The scripts are idempotent: they create
+# what is missing and (re)set each login's password from these variables.
+- name: Kagent | run setup.sql as the database superuser (local socket in the pod)
+  ansible.builtin.command: >-
+    kubectl exec -i -n {{ kagent_db_namespace }} {{ _kagent_db_primary.stdout }} -c postgres --
+    psql -d {{ kagent_db_name }} --no-psqlrc --set=ON_ERROR_STOP=1 --single-transaction --quiet -f -
+  args:
+    stdin: |
+      \set {{ p }}_schema {{ p }}
+      \set {{ p }}_owner_role {{ p }}_owner
+      \set {{ p }}_owner_user {{ p }}_owner_user
+      \set {{ p }}_owner_password '{{ _kagent_pw[p ~ '_owner_user'] }}'
+      \set {{ p }}_readwrite_role {{ p }}_readwrite
+      \set {{ p }}_readwrite_user {{ p }}_readwrite_user
+      \set {{ p }}_readwrite_password '{{ _kagent_pw[p ~ '_readwrite_user'] }}'
+      {{ item.content }}
+  vars:
+    p: "{{ item.item.product }}"
+  loop: "{{ _kagent_sql.results }}"
+  loop_control:
+    label: "{{ item.item.product }}"
+  changed_when: false
+  no_log: true
+
+- name: Kagent | connection Secrets for kagent and Substrate
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: |
+      {% for s in _kagent_conn_secrets %}
+      ---
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: {{ s.name }}
+        namespace: {{ s.ns }}
+      stringData:
+        # sslmode=require: encrypted, but CNPG's self-signed server CA is not
+        # verified. verify-full would need that CA mounted into each client.
+        {{ s.key }}: "postgresql://{{ s.user }}:{{ _kagent_pw[s.user] }}@{{ kagent_db_cluster }}-rw.{{ kagent_db_namespace }}.svc:5432/{{ kagent_db_name }}?sslmode=require"
+      {% endfor %}
+  register: _kagent_conn
+  changed_when: "'created' in _kagent_conn.stdout or 'configured' in _kagent_conn.stdout"
+  no_log: true
+  vars:
+    _kagent_conn_secrets:
+      - {name: kagent-postgres-owner, ns: kagent, key: ownerConnectionString, user: kagent_owner_user}
+      - {name: kagent-postgres-readwrite, ns: kagent, key: readWriteConnectionString, user: kagent_readwrite_user}
+      - {name: substrate-postgres-owner, ns: ate-system, key: ownerConnectionString, user: substrate_owner_user}
+      - {name: substrate-postgres-readwrite, ns: ate-system, key: readWriteConnectionString, user: substrate_readwrite_user}
+
+# --- model API key -----------------------------------------------------------
+- name: Kagent | model API key from $ANTHROPIC_API_KEY on the control node
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: kagent-anthropic
+        namespace: kagent
+      stringData:
+        ANTHROPIC_API_KEY: "{{ lookup('ansible.builtin.env', 'ANTHROPIC_API_KEY') }}"
+  register: _kagent_key
+  changed_when: "'created' in _kagent_key.stdout or 'configured' in _kagent_key.stdout"
+  when: lookup('ansible.builtin.env', 'ANTHROPIC_API_KEY') | length > 0
+  no_log: true
+
+- name: Kagent | check the model API key Secret exists
+  ansible.builtin.command: kubectl get secret kagent-anthropic -n kagent -o name
+  register: _kagent_key_check
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: Kagent | warn when there is no model API key
+  ansible.builtin.debug:
+    msg: >-
+      Secret kagent/kagent-anthropic does not exist and ANTHROPIC_API_KEY is
+      not set on the control node. kagent installs, but every agent fails at
+      its first model call. Export the key and re-run with --tags kagent.
+  when: _kagent_key_check.rc != 0

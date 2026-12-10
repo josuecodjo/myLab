@@ -45,3 +45,43 @@ spoke_cluster_enabled: false
 spoke_name: dev # also picks base-apps/values-<name>.yaml
 spoke_cluster_api: "" # e.g. https://10.0.0.11:6443
 spoke_kube_context: dev # a context in your kubeconfig for the spoke
+
+# --- Agent Substrate node preparation (kagent 1.0) ----------------------------
+# tasks/substrate/main.yml: cgroup v2 check, neighbour-table sysctls, and a probe
+# that this node can download the gVisor release Substrate runs agents in.
+# Nothing is installed: Substrate fetches gVisor itself. Off on `lite`, which
+# never runs kagent. Re-run alone with --tags substrate.
+substrate_node_prep: "{{ argocd_env | default('') != 'lite' }}"
+
+# The gVisor release the substrate chart's SandboxConfig `gvisor-default`
+# pins as its default version (v7 in substrate 1.0.0). Bump it with the chart.
+# Empty skips the download probe (e.g. you host a copy of the release).
+substrate_gvisor_release: "20261102.0"
+
+# net.ipv4.conf.all.proxy_arp / net.ipv6.conf.all.proxy_ndp. Substrate's kind
+# script sets both "for gVisor loopback pod-to-pod networking". Off here on
+# purpose: in kind they apply inside a node container, but on this host they
+# make the LAN interface answer ARP/NDP for every address the host can route.
+# Turn on only if agents in different sandboxes cannot reach each other.
+substrate_gvisor_proxy_arp: false
+
+# --- kagent / Agent Substrate bootstrap ---------------------------------------
+# tasks/kagent/main.yml: the parts of the kagent install Git cannot hold
+# (identity pools, database roles, connection Secrets, the model API key).
+# Runs after the argocd tag; the charts themselves are in argocd-apps. Same
+# rule as substrate_node_prep: off on `lite`. The model key is read from
+# ANTHROPIC_API_KEY in the control node's environment.
+kagent_bootstrap: "{{ argocd_env | default('') != 'lite' }}"
+
+# Keep these three in step with argocd-apps base-apps/values.yaml.
+kagent_version: v1.0.1       # kagent chart; also picks its setup.sql
+substrate_version: v1.0.0    # substrate charts; also picks its setup.sql
+kagent_ate_version: v1.0.0   # kubectl-ate plugin release
+
+# The CNPG cluster in argocd-apps declarative/apps/kagent-db.
+kagent_db_namespace: kagent-db
+kagent_db_cluster: kagent-db
+kagent_db_name: kagent
+
+# 20s each: 60 = 20 minutes for Argo CD to reach wave 2 on a fresh cluster.
+kagent_db_wait_retries: 60

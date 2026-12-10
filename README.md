@@ -29,9 +29,10 @@ Argo CD creates the rest — on this cluster, and on any other you register.
 15. [Step 12 — Observability from outside](#step-12--observability-from-outside-the-cluster)
 16. [Step 13 — Add a dev cluster](#step-13--add-a-dev-cluster-supervised-by-this-one)
 17. [Step 14 — Observed shop](#step-14--observed-shop-in-cluster-observability-on-a-real-app)
-18. [Teardown](#teardown)
-19. [Troubleshooting](#troubleshooting)
-20. [Known gaps](#known-gaps)
+18. [Step 15 — Agent platform](#step-15--agent-platform-kagent-10-on-agent-substrate)
+19. [Teardown](#teardown)
+20. [Troubleshooting](#troubleshooting)
+21. [Known gaps](#known-gaps)
 
 ---
 
@@ -79,7 +80,6 @@ Then, applied separately from `04-ArgoCD/`:
 
 | Manifest | Creates |
 |---|---|
-| `01-platforms.yml` | Application pulling kro ResourceGraphDefinitions from the `platform` repo |
 | `02-teams.yml` | ApplicationSet — one app per directory in `team-apps/instances/*` |
 | `04-kargo-app.yml` | ApplicationSet — `kargo-demo-{test,uat,prod}` |
 | `05-fleet.yml` | ApplicationSet — one app per `apps/*/*` directory in `0-fleet-infra` |
@@ -92,7 +92,7 @@ Then, applied separately from `04-ArgoCD/`:
 |---|---|
 | **myLab** (this one) | Provisioning + cluster-level manifests. The entry point. |
 | **argocd-apps** | The `base-apps` Helm chart (platform catalog) and plain declarative apps. |
-| **platform** | kro ResourceGraphDefinitions — the platform API. |
+| **platform** | *Retired.* Its kro RGDs now live in argocd-apps `declarative/apps/kro-rgds` (step 8). |
 | **team-apps** | kro instances, one directory per team. |
 | **0-fleet-infra** | Kustomize overlays per app and environment, driven by Kargo. |
 | **kargo-demo** | Demo app whose stage branches Kargo writes to. |
@@ -279,8 +279,10 @@ it independently:
 |---|---|---|
 | `k3s-traefik` | Installs k3s **with** Traefik | **on** |
 | `k3s-neutral` | Installs k3s **without** Traefik | off (`never`) |
+| `substrate` | Node prep for Agent Substrate (kagent 1.0): cgroup v2 check, sysctls, gVisor download probe. Installs nothing | on (off when `argocd_env: lite`) |
 | `certmanager` | cert-manager + the ACME ClusterIssuer | on |
 | `argocd` | Argo CD via Helm, then applies the bootstrap | on |
+| `kagent` | Agent platform bootstrap: identity pools, DB roles, connection Secrets, model API key (step 15) | on (off when `argocd_env: lite`) |
 | `awx` | AWX operator + instance | off (`never`) |
 
 ```bash
@@ -293,6 +295,13 @@ ansible-playbook -i hosts_global playbook.yml --tags k3s-neutral
 # include AWX
 ansible-playbook -i hosts_global playbook.yml --tags awx
 ```
+
+`substrate` installs **no** gVisor. Substrate's atelet DaemonSet downloads the
+pinned gVisor release itself and runs every agent inside it, without a host
+`runsc` or RuntimeClass. The tag checks what that needs from the node: cgroup v2,
+and egress to `storage.googleapis.com/gvisor` for the release in
+`substrate_gvisor_release`. It also raises the neighbour-table sysctls. Settings
+are in `role-kube_init/defaults/main.yml`.
 
 The `argocd` tag waits for the Argo CD deployment to roll out before applying
 `tools-project.yml` and the rendered `bootstrap.yml`, so the bootstrap never
@@ -630,25 +639,48 @@ kubectl get applicationsets -n argocd
 ## Step 8 — kro abstractions
 
 kro lets you publish a simplified API (a ResourceGraphDefinition) that expands
-into many Kubernetes objects.
+into many Kubernetes objects. Nothing to apply here: base-apps syncs it all, in
+sync-wave order.
+
+| Wave | Application | What |
+|---|---|---|
+| 0 | `kro` | the controller |
+| 1 | `kro-rgds` | the RGDs: `WebApp`, `AppBD`, `PostgresInstance`, `Application` |
+| 2 | `kro-instances` | demo instances, **off by default** |
 
 ```bash
-cd 03-kro
-
-kubectl apply -f 00-abstract      # the RGDs (the platform API)
-kubectl get rgd
+kubectl get rgd                              # STATE should be Active
 kubectl get rgd application -o wide
-
-kubectl apply -f 01-apps          # instances that consume those APIs
-kubectl get applications.kro.run
 ```
 
-Wait for each RGD to report `Active` before applying instances — the CRD it
-generates must exist first.
+To try the demo instances, set `apps.kro-instances.enabled: true` in
+argocd-apps `base-apps/values.yaml` and push:
 
-In the full setup, `04-ArgoCD/01-platforms.yml` syncs the RGDs from the
-`platform` repo and `02-teams.yml` syncs instances from `team-apps`, so this
-manual step is the local-development shortcut.
+```bash
+kubectl get webapps,appbds,postgresinstances,applications.kro.run -A
+```
+
+Wave 2 waits for every RGD to be `Active` because the Argo CD install adds
+health checks for `kro.run/*` and for child `Application`s
+(`role-kube_init/tasks/argocd/argocd.yml`). Without them Argo CD counts an RGD
+as Healthy the moment it is applied, before kro has generated its CRD.
+
+`02-teams.yml` syncs each team's instances from `team-apps`. That
+ApplicationSet sits outside base-apps, so it is not wave-ordered: on a fresh
+cluster its first syncs fail until the RGDs are `Active`, and its retries
+recover.
+
+**Migrating a cluster that used `01-platforms.yml`.** The RGDs used to come from
+the `platform` repo, through an Application that has now been removed. Delete
+that Application *before* `kro-rgds` syncs, or the two will fight over the same
+four RGDs:
+
+```bash
+kubectl delete application platform-rgds -n argocd   # no finalizer: the RGDs stay
+```
+
+`kro-rgds` then adopts them. The ingress hosts change from `*.home.lab` to
+`*.prod.lab`, the hub's domain.
 
 ---
 
@@ -1044,6 +1076,57 @@ traffic. Walkthrough: [07-observed-shop/README.md](07-observed-shop/README.md).
 
 Start with `cd 07-observed-shop && make up`: the whole story runs on a laptop
 before anything touches the cluster.
+
+---
+
+## Step 15 — Agent platform: kagent 1.0 on Agent Substrate
+
+Agents run as GitOps workloads. Each agent is an `AgentTemplate` (model, prompt,
+tools) plus an `Agent` (that template bound to a runtime Harness), committed in
+argocd-apps `declarative/apps/kagent-agents/`. Agent Substrate runs each one in
+a gVisor sandbox.
+
+| Wave | Application | What |
+|---|---|---|
+| 0 | `kagent-crds`, `substrate-crds` | CRDs |
+| 2 | `kagent-db` | CNPG PostgreSQL, shared by kagent and Substrate (two schemas) |
+| 5 | `substrate-podcert` | pod certificate signer (SPIFFE identities) |
+| 6 | `substrate-atelet` | node agent; downloads gVisor itself |
+| 7 | `substrate` | API server, controller, router, egress gateway, RustFS snapshots |
+| 8 | `kagent` | controller, UI, read-only tool server, ModelConfig, Harness |
+| 9 | `kagent-agents` | `platform-investigator`, `gitops-auditor`, `promotion-verifier` |
+
+The agent platform comes after Vault (wave 3) on purpose: a broken agent stack
+can only stall itself. It is hub only; `values-dev.yaml` turns it off.
+
+**What Git cannot hold** is created by Ansible, with the `kagent` tag. The
+`substrate` tag (step 4) prepares the node.
+
+```bash
+export ANTHROPIC_API_KEY=...            # becomes Secret kagent/kagent-anthropic
+ansible-playbook -i hosts_global playbook.yml --tags substrate,kagent
+```
+
+It installs the `kubectl-ate` plugin and creates six identity pools (once).
+It also creates the `ate-api-authentication` ConfigMap and the RustFS
+credentials. It waits for `kagent-db`, runs kagent's and Substrate's
+`setup.sql` (idempotent, passwords from Secret `kagent-db/kagent-db-logins`,
+generated on the first run), then writes the four connection Secrets. Re-run
+it at any time.
+
+**Use it:**
+
+```bash
+kubectl get workerpools,harnesses,agents -n kagent
+kagent agent session create --agent platform-investigator -o json   # note .session.id
+kagent agent invoke --session <id> --task "Why is tempo-0 in observability restarting?"
+```
+
+The UI is at `https://kagent.<dnsName>`. **It has no authentication**: kagent
+1.0 defaults to `auth.mode: insecure`. The agents are read-only, with the
+tool server on `--read-only`, read-only RBAC and no Secret access. Even so,
+anyone who reaches the host can spend your model budget. Put the chart's
+oauth2-proxy in front before exposing it beyond the lab.
 
 ---
 
