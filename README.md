@@ -79,7 +79,6 @@ Then, applied separately from `04-ArgoCD/`:
 
 | Manifest | Creates |
 |---|---|
-| `01-platforms.yml` | Application pulling kro ResourceGraphDefinitions from the `platform` repo |
 | `02-teams.yml` | ApplicationSet — one app per directory in `team-apps/instances/*` |
 | `04-kargo-app.yml` | ApplicationSet — `kargo-demo-{test,uat,prod}` |
 | `05-fleet.yml` | ApplicationSet — one app per `apps/*/*` directory in `0-fleet-infra` |
@@ -92,7 +91,7 @@ Then, applied separately from `04-ArgoCD/`:
 |---|---|
 | **myLab** (this one) | Provisioning + cluster-level manifests. The entry point. |
 | **argocd-apps** | The `base-apps` Helm chart (platform catalog) and plain declarative apps. |
-| **platform** | kro ResourceGraphDefinitions — the platform API. |
+| **platform** | *Retired.* Its kro RGDs now live in argocd-apps `declarative/apps/kro-rgds` (step 8). |
 | **team-apps** | kro instances, one directory per team. |
 | **0-fleet-infra** | Kustomize overlays per app and environment, driven by Kargo. |
 | **kargo-demo** | Demo app whose stage branches Kargo writes to. |
@@ -630,25 +629,48 @@ kubectl get applicationsets -n argocd
 ## Step 8 — kro abstractions
 
 kro lets you publish a simplified API (a ResourceGraphDefinition) that expands
-into many Kubernetes objects.
+into many Kubernetes objects. Nothing to apply here: base-apps syncs it all, in
+sync-wave order.
+
+| Wave | Application | What |
+|---|---|---|
+| 0 | `kro` | the controller |
+| 1 | `kro-rgds` | the RGDs: `WebApp`, `AppBD`, `PostgresInstance`, `Application` |
+| 2 | `kro-instances` | demo instances, **off by default** |
 
 ```bash
-cd 03-kro
-
-kubectl apply -f 00-abstract      # the RGDs (the platform API)
-kubectl get rgd
+kubectl get rgd                              # STATE should be Active
 kubectl get rgd application -o wide
-
-kubectl apply -f 01-apps          # instances that consume those APIs
-kubectl get applications.kro.run
 ```
 
-Wait for each RGD to report `Active` before applying instances — the CRD it
-generates must exist first.
+To try the demo instances, set `apps.kro-instances.enabled: true` in
+argocd-apps `base-apps/values.yaml` and push:
 
-In the full setup, `04-ArgoCD/01-platforms.yml` syncs the RGDs from the
-`platform` repo and `02-teams.yml` syncs instances from `team-apps`, so this
-manual step is the local-development shortcut.
+```bash
+kubectl get webapps,appbds,postgresinstances,applications.kro.run -A
+```
+
+Wave 2 waits for every RGD to be `Active` because the Argo CD install adds
+health checks for `kro.run/*` and for child `Application`s
+(`role-kube_init/tasks/argocd/argocd.yml`). Without them Argo CD counts an RGD
+as Healthy the moment it is applied, before kro has generated its CRD.
+
+`02-teams.yml` syncs each team's instances from `team-apps`. That
+ApplicationSet sits outside base-apps, so it is not wave-ordered: on a fresh
+cluster its first syncs fail until the RGDs are `Active`, and its retries
+recover.
+
+**Migrating a cluster that used `01-platforms.yml`.** The RGDs used to come from
+the `platform` repo, through an Application that has now been removed. Delete
+that Application *before* `kro-rgds` syncs, or the two will fight over the same
+four RGDs:
+
+```bash
+kubectl delete application platform-rgds -n argocd   # no finalizer: the RGDs stay
+```
+
+`kro-rgds` then adopts them. The ingress hosts change from `*.home.lab` to
+`*.prod.lab`, the hub's domain.
 
 ---
 
