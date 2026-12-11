@@ -136,10 +136,12 @@ services:
 
   # ------------------------------------------------------ telemetry pipeline
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.115.1
-    # virtualNode: the service graph draws uninstrumented peers (FX provider,
-    # carrier API, Postgres, Redis) from client spans' peer.service/db.system.
-    command: ["--config=/etc/otelcol/config.yaml", "--feature-gates=connector.servicegraph.virtualNode"]
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    # The service graph draws uninstrumented peers (FX provider, carrier API,
+    # Postgres, Redis) from client spans' peer.service/db.system. That used to
+    # need the connector.servicegraph.virtualNode gate; it went stable in
+    # 0.155.0 and was removed, so it is always on now.
+    command: ["--config=/etc/otelcol/config.yaml"]
     volumes: ["./config/otel-collector.yaml:/etc/otelcol/config.yaml:ro"]
     ports: ["4318:4318"]     # OTLP/HTTP, reachable from the browser for storefront-browser spans
     depends_on: [tempo, loki]
