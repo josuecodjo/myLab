@@ -132,8 +132,46 @@
     src: "argocd/base-apps-appset.yml.j2"
     dest: "{{ v_global_install_path }}/argocd/base-apps-appset.yml"
 
+# Older versions of this role rendered bootstrap.yml (a standalone root
+# Application called `base-apps`) into this directory. The role stopped
+# rendering it but never removed it, and the directory used to be applied as a
+# whole - so every run re-created `base-apps` next to the ApplicationSet's
+# `base-apps-prod`, two roots fighting over the same children.
+- name: Remove the superseded single-root bootstrap manifest
+  file:
+    path: "{{ v_global_install_path }}/argocd/bootstrap.yml"
+    state: absent
+
 - name: Apply the Argo CD bootstrap manifests
-  command: kubectl apply -f {{ v_global_install_path }}/argocd
+  # By name, never the whole directory: a file left behind by an older version
+  # of this role must not be applied silently.
+  command: >-
+    kubectl apply
+    -f {{ v_global_install_path }}/argocd/tools-project.yml
+    -f {{ v_global_install_path }}/argocd/cluster-hub.yaml
+    -f {{ v_global_install_path }}/argocd/base-apps-appset.yml
+
+- name: Look for a standalone `base-apps` root Application
+  command: kubectl get application base-apps -n argocd -o name
+  register: _legacy_root
+  failed_when: false
+  changed_when: false
+  check_mode: false # read-only; keeps the guard active in --check runs
+
+- name: Fail loudly if the legacy root app still exists
+  # Not deleted automatically: it carries resources-finalizer, so a plain
+  # delete cascades into every child Application it currently tracks.
+  fail:
+    msg: >-
+      A standalone root Application `base-apps` exists next to the base-apps
+      ApplicationSet, which generates `base-apps-{{ hub_name }}`. Both render
+      the same child Applications and fight over them. Remove the legacy one
+      WITHOUT cascading - strip its finalizer first, then delete it:
+      kubectl patch application base-apps -n argocd --type json
+      -p '[{"op":"remove","path":"/metadata/finalizers"}]' &&
+      kubectl delete application base-apps -n argocd.
+      base-apps-{{ hub_name }} then adopts its children. Re-run --tags argocd.
+  when: _legacy_root.rc == 0
 
 - name: Wait for the hub's root Application to be generated
   command: kubectl get application base-apps-{{ hub_name }} -n argocd
