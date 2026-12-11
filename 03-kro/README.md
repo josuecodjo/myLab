@@ -10,9 +10,9 @@ base-apps chart in sync-wave order:
 | 1 | `kro-rgds` | `declarative/apps/kro-rgds/` | on |
 | 2 | `kro-instances` | `declarative/apps/kro-instances/` | off |
 
-Wave 2 only starts once every RGD reports `Active`, because the Argo CD
-install in `00-kubeSetup` adds health checks for kro objects and for child
-Applications.
+Wave 2 only starts once every RGD reports `Active`. Argo CD v3.6 judges kro
+objects with built-in health checks, and the Argo CD install in `00-kubeSetup`
+adds the check for child Applications, so the parent waits on them.
 
 Inspect the platform API:
 

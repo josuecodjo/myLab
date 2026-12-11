@@ -650,10 +650,14 @@ argocd-apps `base-apps/values.yaml` and push:
 kubectl get webapps,appbds,postgresinstances,applications.kro.run -A
 ```
 
-Wave 2 waits for every RGD to be `Active` because the Argo CD install adds
-health checks for `kro.run/*` and for child `Application`s
-(`role-kube_init/tasks/argocd/argocd.yml`). Without them Argo CD counts an RGD
-as Healthy the moment it is applied, before kro has generated its CRD.
+Wave 2 waits for every RGD to be `Active`. Argo CD v3.6 has built-in health
+checks for kro RGDs and instances, and the Argo CD install adds the one for
+child `Application`s (`role-kube_init/tasks/argocd/argocd.yml`), which the
+parent needs before it will wait on a child at all.
+
+kro 0.10 validates RGDs strictly: every `status` field must be a `${...}`
+expression. If an RGD stays `Inactive`, read why with
+`kubectl get rgd <name> -o jsonpath='{.status.conditions}'`.
 
 `02-teams.yml` syncs each team's instances from `team-apps`. That
 ApplicationSet sits outside base-apps, so it is not wave-ordered: on a fresh

@@ -28,7 +28,7 @@
           argocdServerAdminPassword: "$2y$10$6JOwwFWeY6gMvv4ARt6qD.Qq74hK08xzrsEH2aIrrX9WFn9fS1TQC"
         params:
           server.insecure: true
-        # Health checks that make the base-apps sync waves actually gate.
+        # The health check that makes the base-apps sync waves actually gate.
         #
         # argoproj.io_Application: Argo CD dropped its built-in health check
         # for Application in v1.8, so without this a parent app-of-apps counts
@@ -36,11 +36,11 @@
         # starts before wave N has installed anything. This is the check from
         # the Argo CD docs: report the child's own health.
         #
-        # kro.run_*: kro RGDs and their instances. An RGD is applied instantly
-        # but is only usable once kro has accepted the graph and generated its
-        # CRD (status.state "Active"). Instances report a Ready condition
-        # (state "ACTIVE", or "ERROR"). One wildcard entry, branching on kind,
-        # because the instance kinds are user-defined.
+        # kro needs nothing here: Argo CD v3.6 ships built-in health checks for
+        # kro.run ResourceGraphDefinitions (Healthy once Ready=True for the
+        # current generation, Degraded when kro rejects the graph) and for every
+        # kro instance kind (resource_customizations/kro.run/_). A custom entry
+        # would override them.
         cm:
           resource.customizations.health.argoproj.io_Application: |
             hs = {}
@@ -50,39 +50,6 @@
               hs.status = obj.status.health.status
               if obj.status.health.message ~= nil then
                 hs.message = obj.status.health.message
-              end
-            end
-            return hs
-          resource.customizations.health.kro.run_*: |
-            hs = {status = "Progressing", message = "Waiting for kro"}
-            if obj.status == nil then
-              return hs
-            end
-            local isRGD = obj.kind == "ResourceGraphDefinition"
-            if isRGD and obj.status.state == "Active" then
-              hs.status = "Healthy"
-              hs.message = "Graph accepted, CRD served"
-              return hs
-            end
-            if not isRGD and obj.status.state == "ERROR" then
-              hs.status = "Degraded"
-            end
-            if obj.status.conditions ~= nil then
-              for _, c in ipairs(obj.status.conditions) do
-                if isRGD and c.type == "GraphAccepted" and c.status == "False" then
-                  hs.status = "Degraded"
-                end
-                if c.type == "Ready" then
-                  if c.message ~= nil then
-                    hs.message = c.message
-                  end
-                  if not isRGD and c.status == "True" then
-                    hs.status = "Healthy"
-                    if c.message == nil then
-                      hs.message = "Ready"
-                    end
-                  end
-                end
               end
             end
             return hs
