@@ -12,6 +12,45 @@ down:  ## stop and delete everything, data included
 dashboard:  ## regenerate the Grafana dashboard JSON
 	python3 scripts/build-dashboard.py
 
+# --- otelsight: the collector pipeline tests live in argocd-apps/tests/otelsight.
+# Both targets expect argocd-apps next to myLab (as render-k8s.py does) and run
+# otelsight from its container, pinned to the release CI uses.
+WORKSPACE := $(abspath ../..)
+OTELSIGHT := docker run --rm -v $(WORKSPACE):/w -w /w ghcr.io/otelsight/otelsight:0.1.3
+GATEWAY   := argocd-apps/declarative/apps/observability-pipeline/collector-gateway.yaml\#otel-gateway
+FIXTURES  := argocd-apps/tests/otelsight/fixtures
+
+# The cluster gateway is the base, this local collector the head: what the
+# output lists is how local differs from the cluster. Only metrics and logs are
+# compared (the trace pipelines are shaped differently on purpose), and the
+# servicegraph connector, which otelsight does not support, is left out.
+otelsight-drift:  ## show how this local collector's output differs from the cluster gateway's
+	$(OTELSIGHT) diff --base-config '$(GATEWAY)' \
+	  --config myLab/07-observed-shop/config/otel-collector.yaml \
+	  --fixtures '$(FIXTURES)/*.otlp.json' \
+	  --set 'service::pipelines::traces/derive::exporters=[spanmetrics]' \
+	  --set 'service::pipelines::traces::exporters=[spanmetrics]' \
+	  --pipeline metrics --pipeline logs
+
+# Re-record the fixtures from this stack (run `make up` first; run a scenario
+# meanwhile for error spans). The collector restarts with a copy of its input
+# sent to otelsight record, and is restored afterwards. The fixtures need the
+# k8s.* attributes added before use: see argocd-apps/tests/otelsight/README.md.
+otelsight-record:  ## record 4 minutes of traffic as otelsight fixtures, into ./otelsight-recording
+	mkdir -p otelsight-recording
+	$(OTELSIGHT) fanout --config myLab/07-observed-shop/config/otel-collector.yaml \
+	  --endpoint otelsight-record:4317 --insecure -o myLab/07-observed-shop/otelsight-recording/fanout.yaml
+	docker rm -f otelsight-record >/dev/null 2>&1 || true
+	docker run -d --name otelsight-record --network 07-observed-shop_default --network-alias otelsight-record \
+	  -v $(CURDIR)/otelsight-recording:/out ghcr.io/otelsight/otelsight:0.1.3 \
+	  record --out-dir /out --grpc 0.0.0.0:4317 --http "" --duration 4m --samples 300
+	printf 'services:\n  otel-collector:\n    command: ["--config=/etc/otelcol/config.yaml", "--config=/etc/otelcol/fanout.yaml"]\n    volumes:\n      - "./config/otel-collector.yaml:/etc/otelcol/config.yaml:ro"\n      - "./otelsight-recording/fanout.yaml:/etc/otelcol/fanout.yaml:ro"\n' > otelsight-recording/override.yml
+	docker compose -f docker-compose.yml -f otelsight-recording/override.yml up -d otel-collector
+	docker wait otelsight-record
+	docker logs otelsight-record | tail -6
+	docker rm otelsight-record >/dev/null
+	docker compose up -d otel-collector
+
 load-%:  ## set synthetic traffic, e.g. make load-15 (visits/s)
 	@$(POST) "$(SHOP)/load?rps=$*"; echo
 

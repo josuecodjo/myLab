@@ -2,3 +2,6 @@
 .vscode
 how-kargo.md
 homelab-ca.crt
+
+# otelsight recordings (make otelsight-record): raw, before review; fixtures live in argocd-apps
+07-observed-shop/otelsight-recording/

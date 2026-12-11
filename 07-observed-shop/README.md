@@ -276,6 +276,16 @@ Makefile                  make help
 After editing the rules or the dashboard: `make dashboard && python3
 scripts/render-k8s.py`, then commit in both repos.
 
+The rules and dashboard are shared, but the two collectors are not: this one
+and the cluster gateway are separate configs. The cluster gateway's output is
+tested with [otelsight](https://otelsight.io) on every pull request in
+argocd-apps (`tests/otelsight/`). Two targets connect this local loop to it:
+
+- `make otelsight-drift` compares this collector's span metrics and logs with
+  the cluster gateway's. Today it reports one difference: no
+  `k8s.namespace.name` dimension here.
+- `make otelsight-record` re-records the test fixtures from this stack.
+
 ## Known gaps
 
 - **Placeholders.** The `image.yaml` tags in apps-deploy-argo point at images
