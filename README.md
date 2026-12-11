@@ -107,8 +107,8 @@ as you work through steps 7–9.
 
 - Debian or Ubuntu — the role is guarded by `ansible_facts['os_family'] == "Debian"`
   and will silently skip everything on anything else.
-- 4 vCPU / 8 GB RAM / 40 GB disk is comfortable once the security stack is on.
-  Falco and kube-prometheus-stack are the hungry ones.
+- Sized for the profile you pick, full lab or lite: see
+  [Choose a profile](#choose-a-profile-full-lab-or-lite) below.
 - SSH reachable, with a user that has passwordless `sudo`.
 - `snapd` available (the role installs Helm as a snap).
 
@@ -118,10 +118,79 @@ as you work through steps 7–9.
 - Optional but useful: `kubectl`, `helm` — for inspecting and for rendering the
   chart locally before you push.
 
-A Multipass VM works well:
+### Choose a profile: full lab or lite
+
+One variable, `argocd_env` in `vars/k8s.yml`, picks what the machine runs. It
+becomes the cluster's registration name, which selects
+`argocd-apps/base-apps/values-<name>.yaml`.
+
+| | Full lab (`prod`) | Minimal lab (`lite`) |
+|---|---|---|
+| Runs | Everything in this README: Argo CD, Argo Rollouts, kube-prometheus-stack, Loki, Tempo, the OpenTelemetry pipeline, cert-manager, CloudNativePG, kro and its RGDs, Kargo, Vault and VSO, the observed-shop apps | Argo CD (no Dex, no notifications), Argo Rollouts, a slim Prometheus + Grafana (no Alertmanager, 2-day retention), the php-apache HPA demo |
+| Measured | 11 GiB RAM in use, about 1.3 cores steady, 28 GB disk (stormy, December 2026) | about 5 GiB RAM (estimated, see below) |
+| Minimum | 4 vCPU / 16 GB RAM / 80 GB disk | 2 vCPU / 6 GB RAM / 30 GB disk |
+| Comfortable | 8 vCPU / 24 GB RAM / 120 GB disk | 4 vCPU / 8 GB RAM / 40 GB disk |
+| Steps that apply | all | 1–6 and 12. Step 14's Docker loop (`07-observed-shop`, `make up`) needs no cluster; its in-cluster part needs the full lab |
+
+**Where the numbers come from.** The full-lab figures are measured on stormy
+with every default component running:
+- Memory: pods use 6.9 GiB, the k3s server about 2 GiB, the rest is the OS.
+- Pod requests add up to 2.6 cores / 6.1 GiB, and limits to 10.9 cores /
+  21.6 GiB, which is why 16 GB is the floor and 24 GB leaves room for bursts.
+- Disk: 12 GB of container images and 16 GB of volumes today. The volume claims
+  total 46 GiB (Prometheus 20, Loki 10, Tempo 10, PostgreSQL 4, Vault 2) and grow
+  toward that over time; local-path does not enforce the claim size.
+- Falco, Kyverno, Policy Reporter and Keycloak are off by default and are not
+  in these figures. Add headroom before enabling them.
+
+There is no lite cluster to measure. Its figure adds up what the same components
+use on stormy (3.2 GiB, an upper bound since Prometheus scrapes far less on lite
+and is capped at 1 GiB) plus the k3s server and the OS. The often-quoted 4 GB
+runs, but with no margin.
+
+**Full lab:**
+
+```yaml
+# vars/k8s.yml
+argocd_env: "prod"
+global_dns_name: prod.lab   # must equal global.dnsName in argocd-apps base-apps/values-prod.yaml
+```
 
 ```bash
-multipass launch -n stormy -c 4 -m 8G -d 40G noble
+ansible-playbook -i hosts_global playbook.yml
+```
+
+Then initialise and unseal Vault ([Step 11](#step-11--vault-optional-needs-manual-initialisation)).
+Until you do, Vault (sync wave 3) never goes Healthy, and every later wave waits
+for it.
+
+**Minimal lab:**
+
+```yaml
+# vars/k8s.yml
+argocd_env: "lite"
+global_dns_name: home.lab   # any domain: Ansible passes it to the catalog
+```
+
+```bash
+ansible-playbook -i hosts_global playbook.yml
+```
+
+The playbook prints the profile it resolved (`Lab profile: ...`) before it
+installs Argo CD. More on lite under step 3c.
+
+> **Switching profile means reinstalling.** Changing `argocd_env` on a running
+> cluster re-registers it under the new name. The base-apps ApplicationSet then
+> generates a second root app (`base-apps-lite` next to `base-apps-prod`) and,
+> by design, never deletes the old one. Both roots render the same child
+> Applications and fight over them. Tear the cluster down ([Teardown](#teardown))
+> and run the playbook again with the new value.
+
+A Multipass VM works well. Size it for your profile:
+
+```bash
+multipass launch -n stormy -c 8 -m 24G -d 120G noble   # full lab, comfortable
+multipass launch -n stormy -c 2 -m 6G  -d 30G  noble   # lite, minimum
 multipass info stormy          # note the IPv4 address
 ```
 
@@ -212,20 +281,21 @@ match by hand; on `lite` Ansible passes `global_dns_name` to the catalog itself
 
 ```bash
 # one line per component you enable
-for h in argocd rollouts kargo kyverno grafana keycloak; do
+for h in argocd rollouts grafana kargo vault otel; do
   echo "<target-ip>  $h.prod.lab" | sudo tee -a /etc/hosts
 done
 ```
 
-| Component | Host | Enabled by default |
-|---|---|---|
-| Argo CD | `argocd.<domain>` | yes |
-| Argo Rollouts dashboard | `rollouts.<domain>` | yes |
-| Kargo UI | `kargo.<domain>` | yes |
-| Policy Reporter UI | `kyverno.<domain>` | with the `dev`/`qa`/`prod` overlay |
-| Grafana | `grafana.<domain>` | no |
-| Keycloak | `keycloak.<domain>` | no |
-| Vault | `vault.<domain>` | no — enable deliberately, see step 11 |
+| Component | Host | Full lab | Lite |
+|---|---|---|---|
+| Argo CD | `argocd.<domain>` | yes | yes |
+| Argo Rollouts dashboard | `rollouts.<domain>` | yes | yes |
+| Grafana | `grafana.<domain>` | yes | yes |
+| Kargo UI | `kargo.<domain>` | yes | no |
+| Vault | `vault.<domain>` | yes, needs step 11 | no |
+| OTLP ingress for browser spans | `otel.<domain>` | yes | no |
+| Policy Reporter UI | `kyverno.<domain>` | no (enable in `values.yaml`) | no |
+| Keycloak | `keycloak.<domain>` | no (enable in `values.yaml`) | no |
 
 A wildcard `*.prod.lab` entry in your own resolver (dnsmasq, Pi-hole) saves
 maintaining the list.
@@ -236,7 +306,8 @@ maintaining the list.
 > renders **only** Argo Rollouts, a slim kube-prometheus-stack (Prometheus +
 > Grafana, no Alertmanager, 2-day retention) and the php-apache HPA demo, next
 > to the k3s, cert-manager and Argo CD that Ansible installs (Argo CD without
-> Dex or notifications). Roughly 2 vCPU / 4 GB.
+> Dex or notifications). Sizing and the switching caveat:
+> [Choose a profile](#choose-a-profile-full-lab-or-lite).
 >
 > - **Any domain works**: Ansible hands `global_dns_name` to the catalog, so it is
 >   set in one place. Prefer `.lab`, `.internal` or `.home.arpa`; avoid `.local`
